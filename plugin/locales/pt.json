@@ -305,7 +305,7 @@
   "Could not check for updates: {problem}": "Não foi possível verificar atualizações: {problem}",
   "Up to date · checked {time}": "Em dia · verificado em {time}",
   "Update automatically": "Atualizar automaticamente",
-  "Install new GitHub releases of this plugin when the panel is idle.": "Instala os novos releases deste plugin no GitHub quando o painel estiver ocioso.",
+  "Install new GitHub releases of this plugin when the panel is idle. A release can be newer than the version the Omarchy Marketplace reviewed.": "Instala os novos releases deste plugin no GitHub quando o painel estiver ocioso. Um release pode ser mais novo que a versão revisada pelo Omarchy Marketplace.",
   "Check now": "Verificar agora",
   "Update now": "Atualizar agora",
   "1 update to apply": "1 atualização para aplicar",

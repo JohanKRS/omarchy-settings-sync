@@ -4,6 +4,10 @@ Omarchy installs plugins as git checkouts and `omarchy plugin update`
 follows the default branch. This module checks the latest published
 release instead and fast-forwards the checkout to its tag, so commits that
 were never released are not installed.
+
+Installing is opt-in. A marketplace review covers one exact commit, and a
+newer release is not covered by it, so the panel only reports a new release
+until the person presses Update now or turns on Update automatically.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ from core import ROOT, private_write, read_json
 
 API = "https://api.github.com/repos/JohanKRS/omarchy-settings-sync/releases/latest"
 INTERVAL = 24 * 3600
+AUTOMATIC = False  # Default of the Update automatically switch.
 TAG = re.compile(r"v?(\d+(?:\.\d+)*)")
 
 

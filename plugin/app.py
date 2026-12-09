@@ -40,7 +40,7 @@ from message_view import MessageBody
 from activity_indicator import ActivityIndicator
 from applier import delegation, needs_agent, removal
 from release import agent_request as release_request
-from updater import Updater, installed_version
+from updater import AUTOMATIC, Updater, installed_version
 
 RUNNING_VERSION = installed_version()  # The code in memory; the copy on disk may be newer after an update.
 import checkout
@@ -692,14 +692,16 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.quit_if_idle()
 
     def check_updates(self, force=False, install=None, restart=False):
-        """Daily release check; installs only while idle, and the new code loads on the next start.
+        """Daily release check. It installs only when asked, by Update now or by
+        the opt-in Update automatically switch, and only while idle; the new
+        code loads on the next start.
 
         With restart, as from the Settings buttons, a version installed while
         nothing runs replaces this panel at once and reopens Settings."""
         if self.update_checking or not (force or self.updater.due()):
             return False
         idle = not (self.busy or self.terminal_pid or self.delivery_pending)
-        install = idle and (self.settings.get("auto_update", True) if install is None else install)
+        install = idle and (self.settings.get("auto_update", AUTOMATIC) if install is None else install)
         self.update_checking = True
         self.hidden_by_bar = False
         shown = self.get_visible()
@@ -2525,8 +2527,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
             automatic_label = label(tr('Update automatically'))
             automatic_label.set_hexpand(True)
             automatic.append(automatic_label)
-            automatic_switch = Gtk.Switch(active=self.settings.get("auto_update", True), valign=Gtk.Align.CENTER)
-            automatic_switch.set_tooltip_text(tr('Install new GitHub releases of this plugin when the panel is idle.'))
+            automatic_switch = Gtk.Switch(active=self.settings.get("auto_update", AUTOMATIC), valign=Gtk.Align.CENTER)
+            automatic_switch.set_tooltip_text(tr('Install new GitHub releases of this plugin when the panel is idle. A release can be newer than the version the Omarchy Marketplace reviewed.'))
             automatic_switch.update_property([Gtk.AccessibleProperty.LABEL], [tr('Update automatically')])
             def automatic_changed(widget, _):
                 self.settings["auto_update"] = widget.get_active()

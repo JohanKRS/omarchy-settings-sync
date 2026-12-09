@@ -95,8 +95,14 @@ defaults and user services inside the home directory; system files under
 It never runs scripts from the repository. Sources must be regular files inside
 the repository and destinations are checked before anything is written.
 
-Administrator steps are collected into one generated script, run with `pkexec`
-so Omarchy's polkit prompt asks for the password once per Apply or Sync.
+Administrator steps are collected into one program, run with `pkexec /bin/sh -c`
+so Omarchy's polkit prompt asks for the password once per Apply or Sync. The
+program travels on pkexec's command line and is never written to a file, so
+nothing running as you can change what runs as root while the prompt waits. A
+system file is first copied into a private root-owned temporary file and
+installed only if that copy still has the SHA-256 the panel computed when it
+queued the step; a source or backup that changed in between is left as it was
+and reported as failed.
 Packages are removed without recursive dependency removal. Each change is
 recorded in a private per-machine ledger with what was there before, so a
 customization can be removed again exactly. A destination edited outside the
@@ -110,11 +116,14 @@ copy has other unpublished commits.
 ## Plugin updates
 
 Once a day, the panel asks the GitHub API for this project's latest release,
-without credentials. With **Update automatically** on, and only while no task
-is running, it fetches that release's tag into the installed checkout and
-fast-forwards to it. It never moves a checkout that is on another branch or has
-local edits, and it does not run code from the release until the panel
-restarts. Turn the switch off to only be notified.
+without credentials, and reports it in **Settings → About**. A marketplace
+review covers one exact commit and does not cover a newer release, so the
+plugin never installs one on its own by default: **Update automatically** is
+off until you turn it on, and **Update now** installs only when pressed. When
+asked, and only while no task is running, it fetches that release's tag into
+the installed checkout and fast-forwards to it. It never moves a checkout that
+is on another branch or has local edits, and it does not run code from the
+release until the panel restarts.
 
 ## Distribution
 

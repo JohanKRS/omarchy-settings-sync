@@ -25,6 +25,25 @@ COMMENTS = {".lua": ("--", ""), ".js": ("//", ""), ".mjs": ("//", ""), ".css": (
             ".qml": ("//", ""), ".jsonc": ("//", "")}
 STATES = ("applied", "missing", "modified", "outdated")
 
+# The administrator steps run as one `sh -c` program given to pkexec on its
+# command line, so nothing a user process can change on disk decides what runs
+# as root once the password prompt appears. `put` copies a file into a private
+# root-owned temporary file and installs it only when that copy still has the
+# SHA-256 the panel computed when it queued the step.
+ADMIN_SCRIPT = r"""set -u
+step() { n="$1"; shift; if "$@"; then echo "settings-sync-ok $n"; else echo "settings-sync-fail $n $?"; fi; }
+put() {
+  tmp=$(mktemp) || return 1
+  if cat -- "$3" > "$tmp" && [ "$(sha256sum < "$tmp")" = "$1  -" ]; then
+    install -D -m "$2" -- "$tmp" "$4"; code=$?
+  else
+    echo "settings-sync: $3 changed after it was queued; $4 was left as it was" >&2; code=1
+  fi
+  rm -f -- "$tmp"
+  return "$code"
+}
+"""
+
 
 def digest(value):
     if isinstance(value, str):
@@ -34,6 +53,13 @@ def digest(value):
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def describe_step(args):
+    """An administrator step as the person would read it in a failure."""
+    if args and args[0] == "put":
+        return shlex.join(["install", "-m", args[2], args[3], args[4]])
+    return " ".join(args)
 
 
 class Conflict(Exception):
@@ -193,7 +219,7 @@ def _ini_value(raw, fmt):
 
 class Applier:
     def __init__(self, repository, ledger, backups, *, run=subprocess.run, home=None, environ=None,
-                 omarchy=OMARCHY_PATH, script_dir=None, root="/"):
+                 omarchy=OMARCHY_PATH, root="/"):
         self.repository = Path(repository)
         self.ledger = ledger
         self.backups = Path(backups)
@@ -202,7 +228,6 @@ class Applier:
         self.environ = environ
         self.omarchy = Path(omarchy)
         self.root = Path(root)
-        self.script_dir = Path(script_dir or self.backups.parent)
         self.admin = []
         self.changed = []
         self.stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -648,7 +673,7 @@ class Applier:
         self.guard(record or None, current, want)
         mode = str(part.data.get("mode", "0644")).rjust(4, "0")
         backup = record.get("backup") or (self.backup(feature, dest) if current else None)
-        self.admin.append((feature, part, ["install", "-D", "-m", mode, str(self.source_path(part)), str(dest)]))
+        self.admin.append((feature, part, ["put", want, mode, str(self.source_path(part)), str(dest)]))
         return dict(record, digest=want, source=want, created=record.get("created", current is None), backup=backup)
 
     def revert_system_file(self, feature, part, record, mode):
@@ -658,7 +683,8 @@ class Applier:
         if record and digest(dest.read_bytes()) != record.get("digest"):
             raise Conflict("changed locally since it was applied")
         if record and record.get("backup") and not record.get("created") and Path(record["backup"]).is_file():
-            self.admin.append((feature, part, ["install", "-m", "0644", record["backup"], str(dest)]))
+            backup = Path(record["backup"])
+            self.admin.append((feature, part, ["put", digest(backup.read_bytes()), "0644", str(backup), str(dest)]))
         elif not record or record.get("created"):
             self.admin.append((feature, part, ["rm", "-f", str(dest)]))
         else:
@@ -713,23 +739,19 @@ class Applier:
             self.admin.append((feature, part, ["pacman", "-R", "--noconfirm", *drop]))
 
     def flush_admin(self):
-        """Run every queued administrator step in one pkexec call; return failed steps."""
+        """Run every queued administrator step in one pkexec call; return failed steps.
+
+        The program travels on pkexec's command line rather than in a file, so
+        it cannot be swapped while the password prompt waits."""
         steps, self.admin = self.admin, []
         if not steps:
             return []
-        self.script_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        script = self.script_dir / "settings-sync-admin.sh"
-        lines = ["#!/bin/sh", "set -u",
-                 'step() { n="$1"; shift; if "$@"; then echo "settings-sync-ok $n"; '
-                 'else echo "settings-sync-fail $n $?"; fi; }']
-        lines += [f"step {index} " + shlex.join(args) for index, (_, _, args) in enumerate(steps)]
-        script.write_text("\n".join(lines) + "\n")
-        os.chmod(script, 0o700)
-        code, output = self.command("pkexec", "/bin/sh", str(script), timeout=1800)
-        script.unlink(missing_ok=True)
+        program = ADMIN_SCRIPT + "".join(f"step {index} {shlex.join(args)}\n"
+                                         for index, (_, _, args) in enumerate(steps))
+        code, output = self.command("pkexec", "/bin/sh", "-c", program, "settings-sync-admin", timeout=1800)
         succeeded = {int(n) for n in re.findall(r"^settings-sync-ok (\d+)$", output, re.M)}
         reason = output.strip()[-400:] or "administrator authorization was not granted"
-        return [(feature, part, " ".join(args), reason) for index, (feature, part, args) in enumerate(steps)
+        return [(feature, part, describe_step(args), reason) for index, (feature, part, args) in enumerate(steps)
                 if index not in succeeded]
 
     # Dispatch --------------------------------------------------------------
