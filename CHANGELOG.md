@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.9 — 2026-12-09
+
+- **Administrator steps can no longer be swapped while the password prompt
+  waits.** The steps go to `pkexec` on its command line instead of in a script
+  file in the plugin's state folder. A system file is installed only if its
+  content still matches what the panel checked when it queued the step. A
+  file that changed in between is left as it was and reported as failed.
+- **Update automatically is now off by default.** The panel still checks for a
+  new release once a day and shows it in **Settings → About** with **Update
+  now**. A marketplace review covers one exact commit, so a newer release is
+  installed only when you ask for it. If you turned the switch on or off
+  yourself before, that choice is kept.
+
 ## 0.2.8 — 2026-11-25
 
 - **Switching agents keeps the conversation.** Changing the agent in the
