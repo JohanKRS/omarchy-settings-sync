@@ -931,8 +931,12 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         window.history_panel.destroy()
         window.setup()
         assert window.pages.get_visible_child_name() == "settings" and window.settings_tab.get_active()
-        # Updates: the switch is saved, and a check with automatic updates off only reports.
+        # Updates: installing on its own is opt-in, the switch is saved, and a
+        # check with automatic updates off only reports.
         auto = next(w for w in widgets(window.setup_panel) if isinstance(w, Gtk.Switch))
+        assert not auto.get_active(), "Update automatically starts off"
+        auto.set_active(True)
+        assert window.settings["auto_update"] is True
         auto.set_active(False)
         assert window.settings["auto_update"] is False
         window.updater.fetch = lambda: {"tag": "v9.9.9", "version": "9.9.9", "url": "", "notes": ""}

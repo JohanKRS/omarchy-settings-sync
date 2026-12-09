@@ -23,7 +23,7 @@ switch. Turn on what you want there, and **Sync** brings it in.
 - **Any agent you already use.** Codex and Claude Code have native conversations
   with clickable questions; 11 more CLIs run in an embedded terminal.
 - **Yours.** Your configuration lives in your repository. The plugin has no
-  backend, and it updates itself from GitHub releases.
+  backend, and it installs its own GitHub releases when you ask it to.
 
 Already customized your system? **Settings → Review existing customizations**
 finds portable changes on this machine and lets you choose what to save. A
@@ -280,14 +280,16 @@ omarchy plugin enable community.agent-settings
 omarchy plugin remove community.agent-settings
 ```
 
-The plugin also updates itself. Once a day it checks this project's latest
-GitHub release and, when the panel is idle, fast-forwards the installed copy
-to that release's tag, never to unreleased commits. Once a new version is
-installed, closing the panel ends the old one at once, so the next open runs
-the new version; **Check now** in **Settings → About** reopens the panel in the
-new version straight away when nothing is running. About also shows the state
-and an **Update automatically** switch. A copy on another branch or with local
-edits is left alone. The bar icon follows an update by itself; when updating
+The plugin can also update itself. Once a day it checks this project's latest
+GitHub release and shows it in **Settings → About**. Nothing is installed until
+you press **Update now** or turn on **Update automatically**, which is off by
+default: a marketplace review covers one exact commit, and a newer release is
+not covered by it. Installing waits until the panel is idle and fast-forwards
+the installed copy to that release's tag, never to unreleased commits. Once a
+new version is installed, closing the panel ends the old one at once, so the
+next open runs the new version; **Check now** in **Settings → About** reopens
+the panel in the new version straight away when nothing is running. A copy on
+another branch or with local edits is left alone. The bar icon follows an update by itself; when updating
 from 0.2.4 or earlier, the new icon appears after the next login or
 `omarchy restart shell`, because Omarchy keeps the widget it compiled when the
 session started.

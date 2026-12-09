@@ -101,11 +101,19 @@ remove = ["libreoffice-fresh"]
 
 
 class Runner:
-    """A fake subprocess.run for systemctl, pacman, pkexec and hyprctl."""
+    """A fake subprocess.run for systemctl, pacman, pkexec and hyprctl.
+
+    pkexec runs its program for real, without root and with pacman stubbed, so
+    tests see what the administrator script would do with the files."""
     def __init__(self):
         self.calls = []
         self.packages = {'libreoffice-fresh'}
         self.deny = False
+        self.during_prompt = None
+        self.bin = tempfile.TemporaryDirectory()
+        stub = Path(self.bin.name) / 'pacman'
+        stub.write_text('#!/bin/sh\nexit 0\n')
+        stub.chmod(0o755)
 
     def __call__(self, args, **kwargs):
         self.calls.append(list(args))
@@ -116,9 +124,11 @@ class Runner:
             if self.deny:
                 code = 126
             else:
-                lines = Path(args[2]).read_text().splitlines()
-                steps = [line for line in lines if line.startswith('step ')]
-                out = '\n'.join(f'settings-sync-ok {line.split()[1]}' for line in steps)
+                if self.during_prompt:
+                    self.during_prompt()
+                environment = dict(os.environ, PATH=self.bin.name + os.pathsep + os.environ.get('PATH', ''))
+                result = subprocess.run(args[1:], capture_output=True, text=True, env=environment, timeout=60)
+                code, out = result.returncode, result.stdout + result.stderr
         return subprocess.CompletedProcess(args, code, out, '')
 
 
@@ -151,6 +161,7 @@ class FeatureTest(unittest.TestCase):
 
     def tearDown(self):
         self.env.stop()
+        self.run.bin.cleanup()
         self.temp.cleanup()
 
     def config(self, relative):
@@ -552,12 +563,56 @@ text = "bind(SUPER, K, kill)"
         prompts = [call for call in self.run.calls if call[0] == 'pkexec']
         self.assertEqual(len(prompts), 1)
         self.assertEqual(outcome.delegated, [])
+        installed = Path(self.temp.name) / 'root/etc/systemd/sleep.conf.d/90-no-sleep.conf'
+        self.assertEqual(installed.read_text(), '[Sleep]\nAllowSuspend=no\n')
         self.assertEqual(self.ledger.part('no-sleep', 'package:libreoffice-fresh')['removed'], ['libreoffice-fresh'])
         self.run.packages.discard('libreoffice-fresh')
         self.run.calls.clear()
         self.applier.finish([self.applier.disable(self.by_id['no-sleep'], 'default')])
         script_steps = [call for call in self.run.calls if call[0] == 'pkexec']
         self.assertEqual(len(script_steps), 1)
+        self.assertFalse(installed.exists())
+
+    def test_administrator_program_travels_on_the_command_line(self):
+        self.applier.finish([self.applier.enable(self.by_id['no-sleep'], {})])
+        prompt = next(call for call in self.run.calls if call[0] == 'pkexec')
+        self.assertEqual(prompt[:3], ['pkexec', '/bin/sh', '-c'])
+        self.assertIn('pacman -R --noconfirm libreoffice-fresh', prompt[3])
+        self.assertFalse(any(path.suffix == '.sh' for path in Path(self.temp.name).rglob('*')))
+
+    def test_file_changed_during_the_password_prompt_is_not_installed(self):
+        source = self.repo / 'system/sleep.conf'
+        self.run.during_prompt = lambda: source.write_text('[Sleep]\nAllowSuspend=yes\n')
+        outcome = self.applier.enable(self.by_id['no-sleep'], {})
+        self.applier.finish([outcome])
+        installed = Path(self.temp.name) / 'root/etc/systemd/sleep.conf.d/90-no-sleep.conf'
+        self.assertFalse(installed.exists())
+        failed = [item for item in outcome.delegated if item['part'].kind == 'system-file']
+        self.assertEqual(len(failed), 1)
+        self.assertIn('changed after it was queued', failed[0]['reason'])
+        record = self.ledger.part('no-sleep', 'system-file:/etc/systemd/sleep.conf.d/90-no-sleep.conf')
+        self.assertEqual(record['status'], 'failed')
+        # The package step in the same prompt still ran.
+        self.assertNotIn('package:libreoffice-fresh', [item['part'].key for item in outcome.delegated])
+
+    def test_backup_changed_during_the_password_prompt_is_not_restored(self):
+        self.applier.finish([self.applier.enable(self.by_id['no-sleep'], {})])
+        dest = Path(self.temp.name) / 'root/etc/systemd/sleep.conf.d/90-no-sleep.conf'
+        feature = self.by_id['no-sleep']
+        part = next(part for part in feature.parts if part.kind == 'system-file')
+        backup = self.state / 'backups/90-no-sleep.conf'
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        backup.write_text('[Sleep]\nAllowSuspend=maybe\n')
+        record = self.ledger.part('no-sleep', part.key)
+        self.applier.record(feature, part, dict(record, backup=str(backup), created=False))
+        self.run.during_prompt = lambda: backup.write_text('[Sleep]\nAllowSuspend=yes\n')
+        outcome = self.applier.disable(feature, 'default')
+        self.applier.finish([outcome])
+        self.assertEqual(dest.read_text(), '[Sleep]\nAllowSuspend=no\n')
+        self.assertTrue(any('changed after it was queued' in item['reason'] for item in outcome.delegated))
+        self.run.during_prompt = None
+        self.applier.finish([self.applier.disable(feature, 'default')])
+        self.assertEqual(dest.read_text(), '[Sleep]\nAllowSuspend=yes\n')
 
     def test_cancelled_administrator_prompt_is_reported(self):
         self.run.deny = True

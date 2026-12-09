@@ -113,7 +113,7 @@ def results_path(window):
 
 
 def make_applier(window, path, ledger):
-    return Applier(path, ledger, window.locations["state"] / "backups", script_dir=state_dir(window))
+    return Applier(path, ledger, window.locations["state"] / "backups")
 
 
 def agent_working(window):
