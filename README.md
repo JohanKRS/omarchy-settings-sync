@@ -243,7 +243,7 @@ submit it. Native Codex and Claude keep their direct stdin-based delivery.
 
 | Agent | Conversation | Models and effort | Validation |
 | --- | --- | --- | --- |
-| Codex | Native `app-server --stdio`; questions, approvals, resume and interrupt | Local cache, refreshed from the connected CLI | CLI 0.163.0; protocol and live checks |
+| Codex | Native `app-server --stdio`; questions, approvals, resume and interrupt | Local cache, `codex debug models` on refresh or when the selected model is missing, and the connected CLI | CLI 0.177.1 model discovery and effort selection |
 | Claude Code | Native bidirectional `stream-json`; `AskUserQuestion`, tool permissions, resume and interrupt | Installed CLI metadata; per-model effort; six-hour cache | CLI 2.1.302; live structured question roundtrip |
 | OpenCode | Embedded CLI | `models --verbose`, including effort variants | Adapter fixtures; live account testing pending |
 | Cursor CLI | Embedded CLI | `--list-models`; effort stays with the CLI | Adapter fixtures; live account testing pending |

@@ -17,6 +17,7 @@ from i18n import LANGUAGE, tr
 from context import snapshot
 from features import load_catalog, saved_list
 from attachments import codex_input
+from catalog import normalize_codex_models
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ID = "community.agent-settings"
@@ -74,13 +75,7 @@ def codex_defaults():
 
 def cached_models():
     location = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "models_cache.json"
-    return [
-        {"model": m["slug"], "displayName": m.get("display_name", m["slug"]),
-         "supportedReasoningEfforts": m.get("supported_reasoning_levels", []),
-         "defaultReasoningEffort": m.get("default_reasoning_level", "medium")}
-        for m in read_json(location, {}).get("models", [])
-        if m.get("visibility") == "list" and m.get("slug")
-    ]
+    return normalize_codex_models(read_json(location, {}))
 
 
 def repository_url(value):
@@ -279,7 +274,7 @@ class CodexClient:
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
         self.request("initialize", {
-            "clientInfo": {"name": "omarchy_agent_settings", "title": "Omarchy Settings Sync", "version": "0.2.9"},
+            "clientInfo": {"name": "omarchy_agent_settings", "title": "Omarchy Settings Sync", "version": "0.2.10"},
             "capabilities": {"experimentalApi": True},
         })
         self.notify("initialized", {})

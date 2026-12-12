@@ -65,6 +65,7 @@ from core import (
 EFFORT_LABELS = {
     "": tr('Default'), "none": tr('None'), "minimal": tr('Minimal'), "low": tr('Low'),
     "medium": tr('Medium'), "high": tr('High'), "xhigh": tr('Very high'), "max": tr('Maximum'), "ultra": "Ultra",
+    "persistent": tr('Persistent'),
 }
 
 
@@ -249,6 +250,7 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.redirect_entry = None
         self.stopping = False
         self.models = cached_models()
+        self.codex_model_missing = False
         self.executables = {agent: agent_executable(agent) for agent in AGENTS}
         self.catalog_file = self.locations["state"] / "model-catalog.json"
         self.catalogs = read_json(self.catalog_file, {})
@@ -819,6 +821,12 @@ class SettingsWindow(Gtk.ApplicationWindow):
         if index >= len(self.model_values) or self.model_values[index] is None:
             return
         model, effort = self.selection()
+        if self.selected_agent == "codex" and self.codex_model_missing:
+            # A placeholder has no effort choices. Don't save its blank value
+            # over the user's preference while the catalog is unavailable.
+            saved = self.settings.get("selections", {}).get("codex", {})
+            if saved.get("model", model) == model:
+                return
         self.settings.setdefault("selections", {})[self.selected_agent] = {"model": model, "effort": effort}
 
     def save_settings(self):
@@ -978,12 +986,18 @@ class SettingsWindow(Gtk.ApplicationWindow):
             self.custom_model()
             return
         model = self.visible_models[index] if index < len(self.visible_models) else {}
-        if not model and self.agent() == "codex":
-            configured = codex_defaults().get("model", "")
-            model = next((m for m in self.models if m["model"] == configured), {})
+        defaults = codex_defaults() if self.agent() == "codex" else {}
+        if self.agent() == "codex":
+            configured = defaults.get("model", "")
+            if not model:
+                if configured:
+                    model = next((m for m in self.models if m["model"] == configured), {})
+                else:
+                    model = next((m for m in self.models if m.get("isDefault")), {})
+            self.codex_model_missing = not self.models or (
+                bool(self.model_values[index] or configured) and "supportedReasoningEfforts" not in model)
         values = [""] + [e.get("reasoningEffort", e.get("effort")) for e in model.get("supportedReasoningEfforts", [])]
         saved = self.settings.get("selections", {}).get(self.agent(), {})
-        defaults = codex_defaults() if self.agent() == "codex" else {}
         desired = saved.get("effort", defaults.get("model_reasoning_effort", ""))
         self.changing_controls = True
         self.set_efforts(values, desired)
@@ -991,6 +1005,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.model_select.set_tooltip_text(model.get("description") or model.get("displayName") or tr('Default'))
         self.remember_selection()
         self.update_buttons()
+        if self.agent() == "codex" and self.codex_model_missing:
+            self.refresh_catalog()
 
     def custom_model(self):
         # Restore the previous choice until the user accepts the custom ID.
@@ -1042,32 +1058,41 @@ class SettingsWindow(Gtk.ApplicationWindow):
 
     def refresh_catalog(self, force=False):
         agent = self.agent()
-        if agent == "codex":
-            if force:
-                self.update_models(cached_models())
-            return
         if agent not in DISCOVERY_AGENTS or not self.executables[agent] or agent in self.catalog_pending:
             return
-        cached = self.catalogs.get(agent, {})
-        if not force and (agent in self.catalog_attempted or time.time() - cached.get("updated", 0) < 21600):
-            return
+        if not force:
+            if agent in self.catalog_attempted:
+                return
+            if agent == "codex":
+                if not self.codex_model_missing:
+                    return
+            elif time.time() - self.catalogs.get(agent, {}).get("updated", 0) < 21600:
+                return
         self.catalog_pending.add(agent)
         self.catalog_attempted.add(agent)
         self.update_model_hint()
         self.update_buttons()
-        def fetch():
-            try:
-                models = discover_models(agent, self.executables[agent])
-                ui(self.catalog_loaded, agent, models)
-            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-                ui(self.catalog_loaded, agent, None)
-        threading.Thread(target=fetch, daemon=True).start()
+        previous = self.models
+        def loaded(models):
+            # A connected app-server may have supplied newer capabilities
+            # while the background CLI was still starting up.
+            if agent == "codex" and self.models is not previous:
+                self.catalog_pending.discard(agent)
+                self.update_model_hint()
+                self.update_buttons()
+                return
+            self.catalog_loaded(agent, models)
+        self.worker(lambda: discover_models(agent, self.executables[agent]), loaded, lambda _: loaded(None))
 
     def catalog_loaded(self, agent, models):
         self.catalog_pending.discard(agent)
         if models:
-            self.catalogs[agent] = {"models": models, "updated": time.time()}
             self.catalog_errors.discard(agent)
+            if agent == "codex":
+                # Codex maintains its own account-specific cache.
+                self.update_models(models)
+                return
+            self.catalogs[agent] = {"models": models, "updated": time.time()}
             private_write(self.catalog_file, self.catalogs)
         else:
             self.catalog_errors.add(agent)
@@ -1088,6 +1113,7 @@ class SettingsWindow(Gtk.ApplicationWindow):
 
     def connected_models(self, models):
         if self.agent() == "codex":
+            self.catalog_errors.discard("codex")
             self.update_models(models)
         elif self.agent() == "claude":
             self.catalog_loaded("claude", models)
@@ -1121,7 +1147,7 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.model_select.set_sensitive(available and bool(self.executables[self.agent()]) and self.agent() in MODEL_AGENTS)
         self.effort_select.set_sensitive(available and len(self.effort_values) > 1)
         self.effort_select.set_tooltip_text(tr('Effort') if len(self.effort_values) > 1 else tr('Effort is managed by this agent.'))
-        self.refresh_models_button.set_sensitive(available and bool(self.executables[self.agent()]) and self.agent() in DISCOVERY_AGENTS | {"codex"} and self.agent() not in self.catalog_pending)
+        self.refresh_models_button.set_sensitive(available and bool(self.executables[self.agent()]) and self.agent() in DISCOVERY_AGENTS and self.agent() not in self.catalog_pending)
         self.input_area.set_sensitive(True)
         # A queued message keeps the choice made when it was queued, so the box
         # stays available while working. External CLIs only receive the first

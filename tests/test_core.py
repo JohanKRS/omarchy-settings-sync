@@ -172,6 +172,11 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual(result['received']['sandbox'], 'workspace-write')
                 self.assertEqual(result['received']['approvalsReviewer'], 'user')
 
+    def test_persistent_effort_is_sent_verbatim(self):
+        turn = self.client.turn("thread-test", "Test", "gpt-6.3-astra", "persistent")
+        self.assertEqual(turn["received"]["effort"], "persistent")
+        self.assertEqual(turn["received"]["model"], "gpt-6.3-astra")
+
     def test_conversation_name_uses_native_metadata(self):
         result = self.client.set_thread_name('thread-test', 'Settings Sync · Fonte do terminal')
         self.assertEqual(result['received'], {

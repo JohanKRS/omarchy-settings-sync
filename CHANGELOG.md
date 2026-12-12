@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.10 — 2026-12-12
+
+- **Choose the effort for GPT-6.3-Astra before sending your first message.**
+  When the local Codex cache lacks your selected model, Settings Sync now
+  asks the installed CLI for its models in the background. **Refresh models**
+  also queries the CLI. You can keep your saved effort while the list loads.
+- The effort menu includes **Persistent** when Codex offers it for the model.
+  A failed refresh keeps the existing choices. No conversation or configuration
+  sync starts during model discovery.
+
 ## 0.2.9 — 2026-12-09
 
 - **Administrator steps can no longer be swapped while the password prompt

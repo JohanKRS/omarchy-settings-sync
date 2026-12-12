@@ -9,7 +9,7 @@ import tempfile
 
 
 MODEL_AGENTS = {"codex", "claude", "opencode", "gemini", "copilot", "cursor-agent", "pi", "omp"}
-DISCOVERY_AGENTS = {"claude", "opencode", "cursor-agent"}
+DISCOVERY_AGENTS = {"codex", "claude", "opencode", "cursor-agent"}
 
 
 def agent_executable(agent):
@@ -29,6 +29,34 @@ def agent_executable(agent):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return executable
+
+
+def normalize_codex_models(catalog):
+    """The CLI's debug models output and models_cache.json share this format."""
+    rows = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(rows, list):
+        return []
+    models = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("visibility") != "list":
+            continue
+        slug = row.get("slug")
+        if not isinstance(slug, str) or not slug:
+            continue
+        levels = row.get("supported_reasoning_levels")
+        if not isinstance(levels, list):
+            levels = []
+        name = row.get("display_name")
+        models.append({
+            "model": slug,
+            "displayName": name if isinstance(name, str) and name else slug,
+            "supportedReasoningEfforts": [
+                {"reasoningEffort": level["effort"]} for level in levels
+                if isinstance(level, dict) and isinstance(level.get("effort"), str)
+            ],
+            "defaultReasoningEffort": row.get("default_reasoning_level", "medium"),
+        })
+    return models
 
 
 def normalize_claude_models(rows):
@@ -75,7 +103,14 @@ def discover_models(agent, executable):
     if agent not in DISCOVERY_AGENTS:
         return []
     with tempfile.TemporaryDirectory(prefix="agent-settings-models-") as directory:
-        if agent == "claude":
+        if agent == "codex":
+            result = subprocess.run([executable, "debug", "models"], capture_output=True,
+                                    text=True, timeout=20, cwd=directory)
+            if result.returncode == 0:
+                models = normalize_codex_models(json.loads(result.stdout))
+                if models:
+                    return models
+        elif agent == "claude":
             command = [executable, "--print", "--input-format", "stream-json",
                        "--output-format", "stream-json", "--verbose",
                        "--no-session-persistence", "--strict-mcp-config",

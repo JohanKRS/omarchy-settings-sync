@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,9 +9,37 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
 from catalog import agent_executable, discover_models, normalize_claude_models, parse_opencode_models
+from core import cached_models
 
 
 class CatalogTest(unittest.TestCase):
+    def test_codex_live_catalog_and_cache_agree_on_visible_efforts(self):
+        levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        raw = json.dumps({"models": [
+            {"slug": "gpt-6.3-astra", "visibility": "list", "display_name": "GPT-6.3-Astra",
+             "supported_reasoning_levels": [{"effort": e} for e in levels]},
+            {"slug": "hidden", "visibility": "hide"},
+            {"slug": "custom", "visibility": "list"},
+        ]})
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):
+            (Path(home) / "models_cache.json").write_text(raw)
+            cached = cached_models()
+        with patch("catalog.subprocess.run", return_value=subprocess.CompletedProcess([], 0, raw, "")) as run:
+            live = discover_models("codex", "/bin/codex")
+        self.assertEqual(run.call_args.args[0], ["/bin/codex", "debug", "models"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 20)
+        self.assertEqual(cached, live)
+        self.assertEqual([m["model"] for m in live], ["gpt-6.3-astra", "custom"])
+        self.assertEqual([v["reasoningEffort"] for v in live[0]["supportedReasoningEfforts"]], levels)
+        self.assertEqual(live[1]["supportedReasoningEfforts"], [])
+
+    def test_codex_unavailable_or_invalid_catalog_is_a_failed_refresh(self):
+        for code, output in [(1, ""), (0, "{}"), (0, "invalid"), (0, '{"models":[null]}')]:
+            with self.subTest(output=output), patch("catalog.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], code, output, "")):
+                with self.assertRaises((RuntimeError, ValueError)):
+                    discover_models("codex", "/bin/codex")
+
     def test_claude_metadata_preserves_per_model_capabilities(self):
         rows = normalize_claude_models([
             {"value": "default", "displayName": "Default", "supportedEffortLevels": ["low", "high"]},

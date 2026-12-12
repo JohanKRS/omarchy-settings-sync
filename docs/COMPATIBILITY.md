@@ -100,6 +100,14 @@ accounts have not been exercised in this environment.
 
 ## Follow-up support
 
+On Omarchy 4.6.1-1 with Codex CLI 0.177.1, the shared model cache sometimes
+lacked the configured GPT-6.3-Astra model. Both `codex debug models` and
+the app server's `model/list` returned seven effort levels, including
+`persistent`. The 0.2.10 panel recovered the missing model in the background
+and kept the selected effort through a manual refresh. These checks used
+isolated panel settings and the installed CLI without sending a prompt.
+The protocol fixture checks the effort sent to `turn/start`.
+
 The 0.1.13 update was checked on Omarchy 4.0.6-1, GTK 4.24, Codex CLI
 0.164.0 and Claude Code 2.1.310. Codex's installed app-server schema confirms
 `localImage` input for turn start and steering; Claude's documented streaming

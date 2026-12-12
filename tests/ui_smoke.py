@@ -43,13 +43,49 @@ def wait(predicate, timeout=8):
 
 with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
     env = {key: str(Path(temp) / name) for key, name in [
-        ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data")]}
+        ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"),
+        ("CODEX_HOME", "codex")]}
+    # Another client wrote an older catalog that lacks the user's saved model.
+    private_write(Path(env["CODEX_HOME"]) / "models_cache.json",
+                  {"models": [{"slug": "older", "visibility": "list"}]})
+    private_write(Path(env["XDG_CONFIG_HOME"]) / "omarchy-agent-settings/settings.json",
+                  {"agent": "codex", "selections": {"codex": {"model": "gpt-6.3-astra", "effort": "ultra"}}})
+    levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+    codex_models = [{"model": "gpt-6.3-astra", "displayName": "GPT-6.3-Astra",
+                     "supportedReasoningEfforts": [{"reasoningEffort": e} for e in levels]}]
     with patch.dict(os.environ, env), patch("app.agent_executable", side_effect=lambda agent: sys.executable if agent in {"codex", "claude"} else None), patch("app.CodexClient") as client_constructor, patch(
-        "app.discover_models", return_value=CLAUDE_MODELS
+        "app.discover_models", return_value=codex_models
     ) as discover:
         application = Gtk.Application(application_id="org.omarchy.AgentSettings.Test")
         application.register(None)
         window = SettingsWindow(application)
+        assert not window.effort_select.get_sensitive()
+        window.save_settings()
+        assert json.loads(window.settings_file.read_text())["selections"]["codex"]["effort"] == "ultra"
+        wait(lambda: "codex" not in window.catalog_pending)
+        discover.assert_called_once_with("codex", sys.executable)
+        assert window.effort_select.get_sensitive() and window.effort_values == [""] + levels
+        assert window.selection() == ("gpt-6.3-astra", "ultra")
+        window.effort_select.set_selected(window.effort_values.index("persistent"))
+        discover.side_effect = RuntimeError("Offline")
+        window.refresh_models_button.emit("clicked")
+        wait(lambda: "codex" not in window.catalog_pending)
+        assert window.selection() == ("gpt-6.3-astra", "persistent") and "codex" in window.catalog_errors
+        discover.side_effect = None
+        window.refresh_models_button.emit("clicked")
+        wait(lambda: "codex" not in window.catalog_pending)
+        assert window.selection() == ("gpt-6.3-astra", "persistent") and "codex" not in window.catalog_errors
+        assert discover.call_count == 3
+        # A late background result must not replace the connected server's list.
+        discover.return_value = [{"model": "older", "displayName": "Older"}]
+        window.refresh_models_button.emit("clicked")
+        window.connected_models([dict(codex_models[0], isDefault=True)])
+        wait(lambda: "codex" not in window.catalog_pending)
+        assert window.selection() == ("gpt-6.3-astra", "persistent")
+        window.model_select.set_selected(0)
+        assert window.selection() == ("", "persistent")
+        discover.reset_mock()
+        discover.return_value = CLAUDE_MODELS
         # Exercise handlers explicitly without consuming real desktop input
         # or letting concurrent mouse/keyboard activity dismiss the fixture.
         LayerShell.set_keyboard_mode(window, LayerShell.KeyboardMode.NONE)
