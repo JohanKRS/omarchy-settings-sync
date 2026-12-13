@@ -27,12 +27,21 @@ STATES = ("applied", "missing", "modified", "outdated")
 
 # The administrator steps run as one `sh -c` program given to pkexec on its
 # command line, so nothing a user process can change on disk decides what runs
-# as root once the password prompt appears. `put` copies a file into a private
-# root-owned temporary file and installs it only when that copy still has the
-# SHA-256 the panel computed when it queued the step.
+# as root once the password prompt appears. Each file step carries the state
+# its destination had when the panel queued it, a SHA-256 or `absent`, and
+# `same` checks it again as root after the prompt, so a system file edited in
+# between is neither overwritten nor removed. `put` copies the source into a
+# private root-owned temporary file and installs it only when that copy still
+# has the SHA-256 the panel computed for it.
 ADMIN_SCRIPT = r"""set -u
 step() { n="$1"; shift; if "$@"; then echo "settings-sync-ok $n"; else echo "settings-sync-fail $n $?"; fi; }
+same() {
+  if [ "$2" = absent ]; then [ ! -e "$1" ] && [ ! -L "$1" ]
+  else [ -f "$1" ] && [ "$(sha256sum < "$1")" = "$2  -" ]; fi
+}
+moved() { echo "settings-sync: $1 changed while the password prompt waited; it was left as it was" >&2; return 1; }
 put() {
+  same "$4" "$5" || moved "$4" || return 1
   tmp=$(mktemp) || return 1
   if cat -- "$3" > "$tmp" && [ "$(sha256sum < "$tmp")" = "$1  -" ]; then
     install -D -m "$2" -- "$tmp" "$4"; code=$?
@@ -41,6 +50,10 @@ put() {
   fi
   rm -f -- "$tmp"
   return "$code"
+}
+drop() {
+  same "$2" "$1" || moved "$2" || return 1
+  rm -f -- "$2"
 }
 """
 
@@ -59,6 +72,8 @@ def describe_step(args):
     """An administrator step as the person would read it in a failure."""
     if args and args[0] == "put":
         return shlex.join(["install", "-m", args[2], args[3], args[4]])
+    if args and args[0] == "drop":
+        return shlex.join(["rm", "-f", args[2]])
     return " ".join(args)
 
 
@@ -673,20 +688,23 @@ class Applier:
         self.guard(record or None, current, want)
         mode = str(part.data.get("mode", "0644")).rjust(4, "0")
         backup = record.get("backup") or (self.backup(feature, dest) if current else None)
-        self.admin.append((feature, part, ["put", want, mode, str(self.source_path(part)), str(dest)]))
+        self.admin.append((feature, part, ["put", want, mode, str(self.source_path(part)), str(dest),
+                                           current or "absent"]))
         return dict(record, digest=want, source=want, created=record.get("created", current is None), backup=backup)
 
     def revert_system_file(self, feature, part, record, mode):
         dest = self.system_dest(part)
         if not dest.exists():
             return
-        if record and digest(dest.read_bytes()) != record.get("digest"):
+        current = digest(dest.read_bytes())
+        if record and current != record.get("digest"):
             raise Conflict("changed locally since it was applied")
         if record and record.get("backup") and not record.get("created") and Path(record["backup"]).is_file():
             backup = Path(record["backup"])
-            self.admin.append((feature, part, ["put", digest(backup.read_bytes()), "0644", str(backup), str(dest)]))
+            self.admin.append((feature, part, ["put", digest(backup.read_bytes()), "0644", str(backup), str(dest),
+                                               current]))
         elif not record or record.get("created"):
-            self.admin.append((feature, part, ["rm", "-f", str(dest)]))
+            self.admin.append((feature, part, ["drop", current, str(dest)]))
         else:
             raise Conflict("no backup of the previous system file")
 

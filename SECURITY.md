@@ -102,7 +102,10 @@ nothing running as you can change what runs as root while the prompt waits. A
 system file is first copied into a private root-owned temporary file and
 installed only if that copy still has the SHA-256 the panel computed when it
 queued the step; a source or backup that changed in between is left as it was
-and reported as failed.
+and reported as failed. Each file step also carries the state its destination
+had when the panel queued it, and the program checks it again as root after
+the prompt, so a system file edited or created in the meantime is neither
+overwritten nor removed: the step is reported as failed instead.
 Packages are removed without recursive dependency removal. Each change is
 recorded in a private per-machine ledger with what was there before, so a
 customization can be removed again exactly. A destination edited outside the

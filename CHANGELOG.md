@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.11 — 2026-12-13
+
+- **A system file edited while the password prompt waits is left alone.**
+  Each administrator step now carries the state the destination had when the
+  panel queued it, and checks it again as root after the password is entered.
+  A system file that someone edited, created or removed in the meantime is
+  neither overwritten nor removed, and the step is reported as failed.
+
 ## 0.2.10 — 2026-12-12
 
 - **Choose the effort for GPT-6.3-Astra before sending your first message.**
