@@ -595,6 +595,33 @@ text = "bind(SUPER, K, kill)"
         # The package step in the same prompt still ran.
         self.assertNotIn('package:libreoffice-fresh', [item['part'].key for item in outcome.delegated])
 
+    def test_system_file_edited_during_the_password_prompt_is_not_overwritten(self):
+        dest = Path(self.temp.name) / 'root/etc/systemd/sleep.conf.d/90-no-sleep.conf'
+        def edit():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text('[Sleep]\nAllowSuspend=edited\n')
+        self.run.during_prompt = edit
+        outcome = self.applier.enable(self.by_id['no-sleep'], {})
+        self.applier.finish([outcome])
+        self.assertEqual(dest.read_text(), '[Sleep]\nAllowSuspend=edited\n')
+        failed = [item for item in outcome.delegated if item['part'].kind == 'system-file']
+        self.assertEqual(len(failed), 1)
+        self.assertIn('changed while the password prompt waited', failed[0]['reason'])
+
+    def test_system_file_edited_during_the_password_prompt_is_not_removed(self):
+        self.applier.finish([self.applier.enable(self.by_id['no-sleep'], {})])
+        dest = Path(self.temp.name) / 'root/etc/systemd/sleep.conf.d/90-no-sleep.conf'
+        self.assertTrue(dest.exists())
+        self.run.packages.discard('libreoffice-fresh')
+        self.run.during_prompt = lambda: dest.write_text('[Sleep]\nAllowSuspend=edited\n')
+        outcome = self.applier.disable(self.by_id['no-sleep'], 'default')
+        self.applier.finish([outcome])
+        self.assertEqual(dest.read_text(), '[Sleep]\nAllowSuspend=edited\n')
+        failed = [item for item in outcome.delegated if item['part'].kind == 'system-file']
+        self.assertEqual(len(failed), 1)
+        self.assertIn('changed while the password prompt waited', failed[0]['reason'])
+        self.assertIn('rm -f', failed[0]['reason'])
+
     def test_backup_changed_during_the_password_prompt_is_not_restored(self):
         self.applier.finish([self.applier.enable(self.by_id['no-sleep'], {})])
         dest = Path(self.temp.name) / 'root/etc/systemd/sleep.conf.d/90-no-sleep.conf'
