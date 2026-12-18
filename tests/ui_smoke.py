@@ -1274,6 +1274,30 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         assert window.pages.get_visible_child_name() == "features", "Removing keeps the Customizations tab open"
         wait(lambda: not page.loading and {f.id for f in page.snapshot.features} == {"idle", "extra"})
         wait(lambda: not window.busy)
+        # A program opens like any other row, so it can leave the repository too.
+        with (checkout_dir / "features.toml").open("a") as catalog:
+            catalog.write('\n[[program]]\npackage = "papers"\ntitle = "Papers"\n')
+        page.refresh()
+        wait(lambda: not page.loading and "program-papers" in page.snapshot.labels)
+        papers = next(f for f in page.snapshot.features if f.id == "program-papers")
+        assert ("program-papers", "removal") not in page.targets, "A program's details start closed"
+        page.toggle_details(papers)
+        assert [page.targets[("program-papers", "mode")].get_model().get_string(n) for n in range(3)] == [
+            tr("Return to the Omarchy default"), tr("Keep it installed"), tr("Return to how it was before")]
+        assert page.targets[("program-papers", "removal")].get_label() == tr("Remove from repository")
+        page.targets[("program-papers", "removal")].emit("clicked")
+        assert page.staged == {"program-papers": {"remove": True}}, page.staged
+        assert not page.targets[("program-papers", "switch")].get_sensitive()
+        assert page.targets[("program-papers", "removal")].get_label() == tr("Keep in the repository")
+        with patch.object(features_view.checkout, "publish", return_value=None) as push, \
+                patch.object(window, "submit", return_value=True) as cleanup:
+            page.apply_button.emit("clicked")
+            wait(lambda: push.called and not page.loading)
+            cleanup.assert_not_called()
+            assert push.call_args.args[3] == "Remove customization program-papers", push.call_args
+        assert "papers" not in (checkout_dir / "features.toml").read_text()
+        wait(lambda: not page.loading and {f.id for f in page.snapshot.features} == {"idle", "extra"})
+        wait(lambda: not window.busy)
         # A customization deleted elsewhere that is still applied here gets a
         # notice; undoing it waits for Apply.
         ledger_path = features_view.state_dir(window) / "applied.json"
