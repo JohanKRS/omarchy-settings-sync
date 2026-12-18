@@ -109,3 +109,39 @@ def choice_groups(tokens):
         if question:
             groups[index] = ChoiceGroup(question, choices, intro)
     return groups
+
+
+# Codex's request_user_input_async does not wait for an answer: the question
+# arrives as an agent message carrying `questions`, and the answer is the
+# user's next message. Bounded like Codex's own client, since the model writes it.
+MAX_ASYNC_OPTIONS = 32
+MAX_ASYNC_TEXT = 512
+
+
+def async_questions(item):
+    """The structured questions of a Codex agent message, or [] when it has none."""
+    questions = item.get('questions') if isinstance(item, dict) else None
+    if not isinstance(questions, list):
+        return []
+    output = []
+    for question in questions:
+        if not isinstance(question, dict):
+            return []
+        title = question.get('title')
+        options = question.get('options') or []
+        if not isinstance(title, str) or not title.strip() or not isinstance(options, list):
+            return []
+        options = [option.strip() for option in options[:MAX_ASYNC_OPTIONS]
+                   if isinstance(option, str) and option.strip() and len(option) <= MAX_ASYNC_TEXT]
+        output.append({'title': title.strip(), 'options': options})
+    return output
+
+
+def quoted(text):
+    return '\n'.join('> ' + line if line else '>' for line in text.splitlines())
+
+
+def async_answer(questions, answers):
+    """The reply in Codex's plain format: each question quoted, then its answer."""
+    return '\n\n'.join(quoted(question['title']) + '\n\n' + answer
+                       for question, answer in zip(questions, answers))
