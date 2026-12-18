@@ -576,6 +576,63 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         window.event(resolved)
         assert not window.question_windows and not window.attention_waiting
         assert backend.respond.call_count == before + 1
+        # GPT-6.3-Astra asks through Codex's request_user_input_async: the question
+        # arrives as an agent message carrying `questions`, and the turn may end
+        # before the user answers. The same selectable form opens, and stays open.
+        def async_item(identifier, questions):
+            return {'method': 'item/completed', 'params': {'threadId': window.thread_id, 'item': {
+                'type': 'agentMessage', 'id': identifier, 'delivery': 'async', 'phase': 'final_answer',
+                'questions': questions, 'text': '\n\n'.join(
+                    '\n'.join([q['title'], *('- ' + o for o in q.get('options') or [])]) for q in questions)}}}
+        window.queue_paused = False
+        assert window.submit('Ask without waiting')
+        wait(lambda: not window.delivery_pending)
+        queued = window.queue_message('After the question')
+        turns, steers, answers = backend.turn.call_count, backend.steer.call_count, backend.respond.call_count
+        window.event(async_item('ask-1', [{'title': 'Qual tema você quer usar?', 'options': ['Escuro', 'Claro']},
+                                          {'title': 'Algo mais?'}]))
+        assert window.messages[-1]['text'].startswith('Qual tema você quer usar?\n- Escuro')
+        panel = window.question_windows['async:ask-1']
+        options = [w for w in widgets(panel) if isinstance(w, Gtk.CheckButton)]
+        assert [w.get_label() for w in options] == ['Escuro', 'Claro']
+        assert options[0].get_active(), 'Codex tells the model its first option is preselected'
+        assert window.attention_waiting and json.loads(window.attention_file.read_text())['waiting']
+        reply = next(w for w in widgets(panel) if isinstance(w, Gtk.Button) and w.get_label() == tr('Reply'))
+        reply.emit('clicked')
+        assert 'async:ask-1' in window.question_windows, 'The free-text question still needs an answer'
+        window.event(async_item('ask-1', [{'title': 'Repeated', 'options': ['A']}]))
+        assert list(window.question_windows) == ['async:ask-1']
+        # The turn that asked ends: the question stays, and the queue waits for it.
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        assert not window.busy and window.question_windows['async:ask-1'] is panel
+        assert window.attention_waiting and window.status.get_text() == tr('Waiting for your reply')
+        assert backend.turn.call_count == turns and window.outbox.for_agent('codex') == [queued]
+        options[1].set_active(True)
+        [w for w in widgets(panel) if isinstance(w, Gtk.Entry)][1].set_text('Só isso')
+        reply.emit('clicked')
+        wait(lambda: not window.delivery_pending)
+        assert not window.question_windows and not window.attention_waiting and window.busy
+        assert backend.turn.call_count == turns + 1 and backend.respond.call_count == answers
+        assert ('> Qual tema você quer usar?\n\nClaro\n\n> Algo mais?\n\nSó isso'
+                in backend.turn.call_args.args[1])
+        assert window.messages[-1]['role'] == tr('You') and window.messages[-1]['text'].endswith('Só isso')
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        wait(lambda: not window.delivery_pending)
+        assert backend.turn.call_count == turns + 2 and 'After the question' in backend.turn.call_args.args[1]
+        # Asked while still working: the answer joins the running turn.
+        window.event(async_item('ask-2', [{'title': 'Continuar?', 'options': ['Sim', 'Não']}]))
+        panel = window.question_windows['async:ask-2']
+        next(w for w in widgets(panel) if isinstance(w, Gtk.Button) and w.get_label() == tr('Reply')).emit('clicked')
+        wait(lambda: not window.delivery_pending)
+        assert backend.steer.call_count == steers + 1 and not window.question_windows
+        assert backend.steer.call_args.args[:3] == ('test-thread', 'test-turn', '> Continuar?\n\nSim')
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        # Closing the form sends nothing; the question stays in the conversation.
+        window.event(async_item('ask-3', [{'title': 'Qual pasta?', 'options': ['A', 'B']}]))
+        turns = backend.turn.call_count
+        window.question_windows['async:ask-3'].on_close()
+        assert not window.question_windows and not window.attention_waiting
+        assert backend.turn.call_count == turns and window.messages[-1]['text'].startswith('Qual pasta?')
         # A rejected/unknown steering delivery must not mark the active turn idle.
         assert window.submit('Keep working after a failed steer')
         wait(lambda: not window.delivery_pending)
