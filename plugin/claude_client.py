@@ -10,13 +10,14 @@ from attachments import claude_content
 
 from catalog import normalize_claude_models
 from core import CodexClient, RpcError, paths
+from usage import claude_turn
 
 PERMISSION_MODES = ('auto', 'default', 'acceptEdits', 'plan')
 
 
 class ClaudeClient(CodexClient):
     def __init__(self, event, *, executable="claude", model="", effort="", session_id=None,
-                 permission_mode="auto", command=None, workspace=None, log=None):
+                 permission_mode="auto", command=None, workspace=None, log=None, system_prompt_file=None):
         if permission_mode not in PERMISSION_MODES:
             raise ValueError('Unsupported Claude permission mode: ' + str(permission_mode))
         self.session_id = session_id or str(uuid.uuid4())
@@ -27,6 +28,12 @@ class ClaudeClient(CodexClient):
                 "--permission-prompt-tool", "stdio", "--permission-mode", permission_mode,
                 "--setting-sources", "user,project,local",
                 ("--resume=" if session_id else "--session-id=") + self.session_id]
+        if system_prompt_file:
+            # Text appended to Claude Code's system prompt joins the cached prefix
+            # that every session in the workspace shares, and it outlasts an
+            # automatic summary of the conversation. A resumed session keeps the
+            # prompt it was recorded with until it is summarized.
+            args.append("--append-system-prompt-file=" + str(system_prompt_file))
         if model:
             args.append("--model=" + model)
         if effort:
@@ -155,6 +162,9 @@ class ClaudeClient(CodexClient):
         elif kind == "system" and message.get("subtype") == "init":
             self.session_id = message.get("session_id", self.session_id)
             self.emit("session/started", {"id": self.session_id})
+        elif kind == "system" and message.get("subtype") == "compact_boundary":
+            # The conversation was summarized; what earlier requests carried may be gone.
+            self.emit("thread/compacted", {"threadId": self.session_id})
         elif kind == "stream_event":
             event = message.get("event", {})
             if event.get("type") == "message_start":
@@ -179,6 +189,9 @@ class ClaudeClient(CodexClient):
             if not self.had_text and message.get("result") and not message.get("is_error"):
                 self.emit("item/completed", {"item": {"id": str(uuid.uuid4()), "type": "agentMessage", "text": message["result"]}})
             turn = {"id": self.turn_id, "status": "interrupted" if self.interrupted else "completed"}
+            usage = claude_turn(message.get("usage"))
+            if usage:
+                turn["usage"] = usage
             if message.get("is_error") and not self.interrupted:
                 turn["error"] = {"message": "\n".join(message.get("errors", [])) or message.get("result") or message.get("subtype", "Claude Code error")}
             self.requests.clear()

@@ -42,6 +42,7 @@ from activity_indicator import ActivityIndicator
 from applier import delegation, needs_agent, removal
 from release import agent_request as release_request
 from updater import AUTOMATIC, Updater, installed_version
+import usage
 
 RUNNING_VERSION = installed_version()  # The code in memory; the copy on disk may be newer after an update.
 import checkout
@@ -280,6 +281,14 @@ class SettingsWindow(Gtk.ApplicationWindow):
         if not isinstance(self.workflow_sessions, dict):
             self.workflow_sessions = {}
         self.workflow_pending = None
+        # The local context and saved customizations list each session received, by digest.
+        self.prompt_file = self.locations["state"] / "prompt-sessions.json"
+        self.prompt_sessions = read_json(self.prompt_file, {})
+        if not isinstance(self.prompt_sessions, dict):
+            self.prompt_sessions = {}
+        self.prompt_pending = None
+        # Codex reports tokens as running totals; this adds up each turn.
+        self.codex_meter = usage.CodexMeter()
         self.client = None
         self.client_epoch = 0
         self.closing_clients = []
@@ -1801,6 +1810,9 @@ class SettingsWindow(Gtk.ApplicationWindow):
         native = self.agent() in NATIVE_AGENTS
         workflow = workflow_text()
         digest = workflow_digest(workflow)
+        # A new Claude session reads the procedure in its system prompt.
+        in_system = self.agent() == "claude" and not self.thread_id
+        known = self.prompt_sessions.get(self.thread_id) if native and self.thread_id else None
         try:
             prompt = make_prompt(
                 text, repository=self.settings["repository"], branch=self.settings.get("branch", ""),
@@ -1811,13 +1823,16 @@ class SettingsWindow(Gtk.ApplicationWindow):
                 machine=machine_name(self.settings),
                 checkout=checkout.location(self.locations["workspace"], self.settings["repository"]),
                 local_catalog=local_catalog(self),
-                workflow_sent=native and bool(self.thread_id) and self.workflow_sessions.get(self.thread_id) == digest,
+                workflow_sent=in_system or (native and bool(self.thread_id)
+                                            and self.workflow_sessions.get(self.thread_id) == digest),
+                context_sent=known,
             )
         except ValueError as error:
             self.failure(str(error))
             return False
         # Remembered once the session has received it, when the turn starts.
-        self.workflow_pending = digest if native and workflow in prompt else None
+        self.workflow_pending = digest if native and (in_system or workflow in prompt) else None
+        self.prompt_pending = prompt.sent if native else None
         if self.replay_context:
             prompt = transcript_context(self.replay_context, resumed=bool(self.thread_id)) + prompt
         self.last_prompt = prompt
@@ -1843,6 +1858,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
         if queued_entry:
             self.outbox.mark(queued_entry, 'sending')
         self.status.set_text(tr('Working…') if self.ready else tr('Connecting…'))
+        self.status.set_tooltip_text(None)
+        self.codex_meter.start()
         self.update_buttons()
         model, effort = self.selection()
         if not self.client:
@@ -1855,9 +1872,11 @@ class SettingsWindow(Gtk.ApplicationWindow):
             if self.agent() == "claude":
                 self.client = ClaudeClient(receive, executable=self.executables["claude"],
                                            model=model, effort=effort, session_id=self.thread_id,
-                                           permission_mode=self.permission_mode())
+                                           permission_mode=self.permission_mode(),
+                                           system_prompt_file=ROOT / "plugin/WORKFLOW.md")
             else:
                 self.client = CodexClient(receive)
+                self.codex_meter.restart()
         client = self.client
         agent, repository, branch = self.agent(), self.settings['repository'], self.settings.get('branch', '')
         name = title or conversation_name(text, sync=sync, create=create, review_existing=review_existing)
@@ -1896,22 +1915,45 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.worker(execute, lambda r: self.started(r["turn"]["id"], queued_entry) if client is self.client else None)
         return True
 
-    def remember_workflow(self, session, digest):
-        self.workflow_sessions.pop(session, None)
-        self.workflow_sessions[session] = digest
-        while len(self.workflow_sessions) > 200:
-            self.workflow_sessions.pop(next(iter(self.workflow_sessions)))
-        private_write(self.workflow_file, self.workflow_sessions)
+    @staticmethod
+    def remember_session(store, location, session, value):
+        store.pop(session, None)
+        store[session] = value
+        while len(store) > 200:
+            store.pop(next(iter(store)))
+        private_write(location, store)
 
-    def finish_activity(self, status):
+    def remember_workflow(self, session, digest):
+        self.remember_session(self.workflow_sessions, self.workflow_file, session, digest)
+
+    def forget_delivered(self):
+        """After the agent summarizes its conversation, the next request carries the context again.
+
+        Claude rebuilds its system prompt, procedure included, when it summarizes;
+        Codex may have summarized away the message that carried it."""
+        session = self.thread_id
+        self.prompt_pending = None  # Nothing from the current request counts as known either.
+        if self.agent() != "claude":
+            self.workflow_pending = None
+        if not session:
+            return
+        if self.prompt_sessions.pop(session, None) is not None:
+            private_write(self.prompt_file, self.prompt_sessions)
+        if self.agent() != "claude" and self.workflow_sessions.pop(session, None) is not None:
+            private_write(self.workflow_file, self.workflow_sessions)
+
+    def finish_activity(self, status, spent=None):
         self.clear_questions()
-        finish_task(self.active_task, status, private_write)
+        finish_task(self.active_task, status, private_write, spent)
         self.active_task = None
 
     def started(self, turn_id, queued_entry=None):
         if self.workflow_pending and self.thread_id:
             self.remember_workflow(self.thread_id, self.workflow_pending)
         self.workflow_pending = None
+        if self.prompt_pending and self.thread_id:
+            self.remember_session(self.prompt_sessions, self.prompt_file, self.thread_id, self.prompt_pending)
+        self.prompt_pending = None
         self.replay_context = []
         self.save_conversation()
         self.delivery_pending = False
@@ -1958,6 +2000,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
             if item.get("id"):
                 self.tool_items[item["id"]] = item
             kind = item.get("type", "")
+            if kind == "contextCompaction":
+                self.forget_delivered()
             if kind == "commandExecution":
                 self.status.set_text(tr('Running: ') + item.get("command", "")[:110])
             elif kind == "mcpToolCall":
@@ -1965,7 +2009,9 @@ class SettingsWindow(Gtk.ApplicationWindow):
         elif method == "item/completed":
             item = params.get("item", {})
             identifier = item.get("id")
-            if item.get("type") == "agentMessage":
+            if item.get("type") == "contextCompaction":
+                self.forget_delivered()
+            elif item.get("type") == "agentMessage":
                 text = item.get("text", "")
                 if identifier in self.cards:
                     self.cards[identifier].set_text(text, complete=True)
@@ -1987,8 +2033,12 @@ class SettingsWindow(Gtk.ApplicationWindow):
             if turn.get("error") or turn.get('status') == 'failed':
                 self.failure(str((turn.get('error') or {}).get('message', tr('Task failed.'))))
             else:
-                self.status.set_text(tr('Stopped') if turn.get("status") == "interrupted" else tr('Done'))
-                self.finish_activity("interrupted" if turn.get("status") == "interrupted" else "response_completed")
+                spent = turn.get("usage") or self.codex_meter.result()
+                share, detail = usage.summary(spent)
+                ended = tr('Stopped') if turn.get("status") == "interrupted" else tr('Done')
+                self.status.set_text(ended + (" · " + share if share else ""))
+                self.status.set_tooltip_text(detail)
+                self.finish_activity("interrupted" if turn.get("status") == "interrupted" else "response_completed", spent)
                 if self.question_windows:
                     self.status.set_text(tr('Waiting for your reply'))
                 if turn.get('status') != 'completed' and not self.redirect_entry:
@@ -2011,7 +2061,12 @@ class SettingsWindow(Gtk.ApplicationWindow):
         elif method == "error":
             self.add_message(AGENTS[self.agent()], str(params.get("message", params.get("error", params))))
         elif method == "item/autoApprovalReview/started":
+            self.codex_meter.review()
             self.status.set_text(tr('Reviewing approval…'))
+        elif method == "thread/tokenUsage/updated":
+            self.codex_meter.update(params.get("tokenUsage"))
+        elif method == "thread/compacted":
+            self.forget_delivered()
 
     def stop(self):
         self.queue_paused = True

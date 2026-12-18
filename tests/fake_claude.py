@@ -25,6 +25,13 @@ for line in sys.stdin:
     elif message["type"] == "user":
         send({"type": "system", "subtype": "init", "session_id": message["session_id"]})
         text = message['message']['content']
+        if 'REPORT-USAGE' in text:
+            send({'type': 'system', 'subtype': 'compact_boundary', 'compact_metadata': {'trigger': 'auto'}})
+            send({'type': 'assistant', 'message': {'id': 'measured', 'content': [{'type': 'text', 'text': 'Measured'}]}})
+            send({'type': 'result', 'subtype': 'success', 'is_error': False, 'usage': {
+                'input_tokens': 120, 'cache_creation_input_tokens': 880, 'cache_read_input_tokens': 9000,
+                'output_tokens': 345}})
+            continue
         if 'CONTINUE-IN-CLAUDE' in text:
             send({'type': 'assistant', 'message': {'id': 'continued', 'content': [{'type': 'text', 'text': 'Claude continued'}]}})
             send({'type': 'result', 'subtype': 'success', 'is_error': False})

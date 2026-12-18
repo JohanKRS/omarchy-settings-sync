@@ -49,6 +49,63 @@ class ConfigurationTest(unittest.TestCase):
         self.assertEqual(workflow_digest(workflow_text()), workflow_digest(workflow_text()))
         self.assertNotEqual(workflow_digest(workflow_text()), workflow_digest(workflow_text() + 'x'))
 
+    def test_a_session_receives_the_context_and_saved_list_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp) / 'checkout'
+            checkout.mkdir()
+            (checkout / 'features.toml').write_text(
+                '[[feature]]\nid = "idle"\ntitle = "Screensaver after 5 minutes"\n[[feature.part]]\nkind = "json"\n'
+                'dest = "~/.config/omarchy/shell.json"\nvalues = { "idle.lock" = 600 }\n')
+            locations = {"state": Path(temp) / "state", "workspace": Path(temp) / "workspace"}
+            options = dict(repository='sample/dotfiles', branch='main', locations=locations, checkout=checkout,
+                           machine='desk', thread_id='thread', workflow_sent=True)
+            first = make_prompt('Lock after 15 minutes', **options)
+            self.assertIn('- idle: Screensaver after 5 minutes', first)
+            self.assertIn('Contexto local observado', first)
+            self.assertEqual(set(first.sent), {'context', 'catalog'})
+            later = make_prompt('Now the wallpaper', context_sent=first.sent, **options)
+            self.assertEqual(later.sent, first.sent)
+            self.assertNotIn('- idle: Screensaver', later)
+            self.assertNotIn('Contexto local observado', later)
+            self.assertNotIn('machines/desk.toml', later)
+            self.assertIn('as mesmas listadas antes nesta sessão', later)
+            self.assertIn('leia features.toml', later)
+            self.assertIn('last-sync.json', later)
+            # The request, the repository and the publication choice are always stated.
+            for expected in ('Now the wallpaper', 'https://github.com/sample/dotfiles', 'Branch: main',
+                             'Salvar no repositório está LIGADO', str(checkout), 'Idioma da interface',
+                             'request_user_input (Codex)', 'AskUserQuestion (Claude Code)'):
+                self.assertIn(expected, later)
+            self.assertLess(len(later), len(first) - 300)
+            local = make_prompt('Only here', context_sent=first.sent, publish=False, **options)
+            self.assertIn('DESLIGADO', local)
+            # A changed catalog or context is sent again; a task does not change what the session knows of the list.
+            (checkout / 'features.toml').write_text((checkout / 'features.toml').read_text().replace('5 minutes', '10 minutes'))
+            changed = make_prompt('Lock after 20 minutes', context_sent=first.sent, **options)
+            self.assertIn('- idle: Screensaver after 10 minutes', changed)
+            self.assertNotEqual(changed.sent['catalog'], first.sent['catalog'])
+            self.assertEqual(changed.sent['context'], first.sent['context'])
+            task = make_prompt('', features_task='APLICAR CONFIGURAÇÕES DO CATÁLOGO', context_sent=changed.sent, **options)
+            self.assertEqual(task.sent['catalog'], changed.sent['catalog'])
+            moved = make_prompt('Lock', context_sent=first.sent, **dict(options, machine='laptop'))
+            self.assertIn('Contexto local observado', moved)
+            # A failure the session may not know about repeats the context.
+            failed = begin_task(locations, 'https://github.com/sample/dotfiles', 'main', 'change', 'codex', private_write)
+            finish_task(failed, 'failed', private_write)
+            after_failure = make_prompt('Try again', context_sent=first.sent, **options)
+            self.assertIn('Contexto local observado', after_failure)
+            self.assertIn('"failed"', after_failure)
+            done = begin_task(locations, 'https://github.com/sample/dotfiles', 'main', 'change', 'codex', private_write)
+            finish_task(done, 'response_completed', private_write, {'input': 10, 'cached': 8, 'output': 2})
+            # Its recovery changes the scenario once more, and then the session is up to date.
+            recovered = make_prompt('Next', context_sent=after_failure.sent, **options)
+            self.assertIn('"existing_workspace"', recovered)
+            steady = make_prompt('And then', context_sent=recovered.sent, **options)
+            self.assertNotIn('Contexto local observado', steady)
+            # Token counts stay in the record for the person and never reach the agent.
+            self.assertNotIn('usage', snapshot(locations, 'https://github.com/sample/dotfiles', 'main')['last_task'])
+            self.assertNotIn('"cached"', make_prompt('Show', **options))
+
     def test_a_message_added_to_a_running_turn_states_its_own_push_choice(self):
         local = publication_note(False)
         self.assertIn('DESLIGADO', local)

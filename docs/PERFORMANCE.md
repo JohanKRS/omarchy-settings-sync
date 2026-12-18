@@ -16,6 +16,27 @@ while hidden and refreshes on reopening. The VTE widget and typelib are loaded
 only for an embedded CLI. The launcher checks installed dependencies without a
 second GTK import on the cold path.
 
+## Agent tokens
+
+Codex and Claude cache the start of each request, so a request costs least
+when it repeats what the session already sent and adds little. The panel keeps
+its own part of each request small:
+
+- The procedure in `plugin/WORKFLOW.md` is part of a new Claude session's system
+  prompt, which every session in the plugin's workspace shares. A Codex session
+  receives it with its first message. Later messages point to it.
+- The local context (paths, machine and sync state) and the list of saved
+  customizations go with a session's first message, and again only when they
+  change, after a task failed, or after the agent summarized the conversation.
+  The request itself, the repository, the branch, the **Push changes** choice
+  and the reminder to use the agent's question tool are in every message.
+
+When a reply finishes, the status line shows how much of that turn's input
+came from the cache, and its tooltip gives the token counts as the agent
+reported them, including how many approvals Codex reviewed automatically. The
+same counts are kept with each task in the local activity record. They are the
+agents' own figures, not a bill.
+
 ## Local measurements
 
 Five samples on the same Omarchy 4.0.5-1 desktop, Python 3.14.8:
