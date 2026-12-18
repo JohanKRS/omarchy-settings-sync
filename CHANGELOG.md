@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.12 — 2026-12-18
 
 - **Questions from GPT-6.3-Astra open as choices again.** Newer Codex models
   ask through a question tool that does not wait for the answer, and the panel
@@ -9,6 +9,18 @@
   your own answer. The answer joins the running task, or starts the next
   message once the task has ended. The form stays open after the agent stops,
   and queued messages wait until you answer or close it.
+- **See how much of each reply came from the agent's cache.** When Codex or
+  Claude finishes a reply, the status line shows the share of its input that
+  was read from the prompt cache, and its tooltip gives the token counts,
+  including the approvals Codex reviewed automatically. The counts are also
+  kept with each task in the local activity record; they are the agents' own
+  figures, not a bill.
+- **Follow-up messages repeat less.** A conversation receives the plugin's
+  paths, this machine, the sync state and the list of saved customizations
+  with its first message, and again only when they change, after a task
+  failed, or after the agent summarized the conversation. A new Claude
+  conversation reads the plugin's procedure from its system prompt, which the
+  cache shares across conversations and Claude keeps when it summarizes.
 
 ## 0.2.11 — 2026-12-13
 
