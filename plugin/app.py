@@ -37,6 +37,7 @@ from chat_view import ChatView
 from dictation import DictationInbox, spaced
 import message_view
 from message_view import MessageBody
+from message_choices import async_answer, async_questions
 from activity_indicator import ActivityIndicator
 from applier import delegation, needs_agent, removal
 from release import agent_request as release_request
@@ -88,6 +89,58 @@ def label(text="", css=None, selectable=False):
 def box(vertical=True, spacing=8):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
                    spacing=spacing)
+
+
+def question_fields(content, questions, preselect=False):
+    """Options and a free answer for each question, as Codex and Claude ask them.
+
+    Returns a reader of the answers (a list of values per question, or None
+    after showing what is missing), the widget to focus, and the line where
+    problems are shown."""
+    fields = []
+    first_input = None
+    for q in questions:
+        content.append(label(q["question"]))
+        single = not q.get("multiSelect", False)
+        entry = Gtk.Entry(visibility=not q.get("isSecret", False), placeholder_text=tr('Your answer…'))
+        choices = []
+        for option in q.get("options") or []:
+            choice = Gtk.CheckButton(label=option["label"])
+            if choices and single:
+                choice.set_group(choices[0])
+            choice.set_tooltip_text(option.get("description", ""))
+            if single:
+                choice.connect("toggled", lambda button, e=entry: e.set_text("") if button.get_active() else None)
+            choices.append(choice)
+            content.append(choice)
+            if option.get("description"):
+                content.append(label(option["description"], "muted"))
+        def typed(field, options=choices):
+            if field.get_text().strip():
+                for option in options:
+                    option.set_active(False)
+        if single:
+            entry.connect("changed", typed)
+        if preselect and choices:
+            choices[0].set_active(True)
+        fields.append((entry, choices))
+        content.append(entry)
+        if first_input is None:
+            first_input = choices[0] if choices else entry
+    validation = label("", "muted")
+    content.append(validation)
+    def read():
+        answers = []
+        for entry, choices in fields:
+            values = [choice.get_label() for choice in choices if choice.get_active()]
+            if entry.get_text().strip():
+                values.append(entry.get_text().strip())
+            if not values:
+                validation.set_text(tr('Answer each question before sending.'))
+                return None
+            answers.append(values)
+        return answers
+    return read, first_input, validation
 
 
 def dropdown(values):
@@ -1172,10 +1225,14 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.update_choices()
         self.features_page.sync_sensitivity()
 
-    def choices_available(self):
+    def can_answer(self):
+        """A reply can go now: into the running turn, or as a new one."""
         return (self.agent() in NATIVE_AGENTS and bool(self.executables[self.agent()])
                 and not self.terminal_pid and not self.delivery_pending and not self.stopping
-                and not self.question_windows and (not self.busy or bool(self.turn_id)))
+                and (not self.busy or bool(self.turn_id)))
+
+    def choices_available(self):
+        return self.can_answer() and not self.question_windows
 
     def update_choices(self):
         if self.reply_body:
@@ -1426,7 +1483,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
             return False
         if self.redirect_entry:
             entry, self.redirect_entry = self.redirect_entry, None
-        elif not self.queue_paused and self.agent() in NATIVE_AGENTS:
+        elif not self.queue_paused and self.agent() in NATIVE_AGENTS and not self.question_windows:
+            # A question still open was asked before the queue's next message: answer it first.
             entries = self.current_queue()
             entry = entries[0] if entries else None
         else:
@@ -1963,6 +2021,9 @@ class SettingsWindow(Gtk.ApplicationWindow):
                     self.scroll_down()
                 else:
                     self.add_message(tr('Agent'), text, identifier)
+                questions = async_questions(item)
+                if questions and identifier:
+                    self.ask_async(identifier, questions)
         elif method == "turn/completed":
             turn = params.get("turn", {})
             if turn.get('id') and self.turn_id and turn['id'] != self.turn_id:
@@ -1978,6 +2039,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
                 self.status.set_text(ended + (" · " + share if share else ""))
                 self.status.set_tooltip_text(detail)
                 self.finish_activity("interrupted" if turn.get("status") == "interrupted" else "response_completed", spent)
+                if self.question_windows:
+                    self.status.set_text(tr('Waiting for your reply'))
                 if turn.get('status') != 'completed' and not self.redirect_entry:
                     self.queue_paused = True
                 self.stopping = False
@@ -2057,46 +2120,12 @@ class SettingsWindow(Gtk.ApplicationWindow):
             approve = {"permissions": params.get("permissions", {}), "scope": "turn"}
             decline = {"permissions": {}, "scope": "turn"}
         elif method == "item/tool/requestUserInput":
-            entries = {}
-            first_input = None
-            for q in params.get("questions", []):
-                content.append(label(q["question"]))
-                entry = Gtk.Entry(visibility=not q.get("isSecret", False), placeholder_text=tr('Your answer…'))
-                choices = []
-                for option in q.get("options") or []:
-                    choice = Gtk.CheckButton(label=option["label"])
-                    if choices and not q.get("multiSelect", False):
-                        choice.set_group(choices[0])
-                    choice.set_tooltip_text(option.get("description", ""))
-                    if not q.get("multiSelect", False):
-                        choice.connect("toggled", lambda button, e=entry: e.set_text("") if button.get_active() else None)
-                    choices.append(choice)
-                    content.append(choice)
-                    if option.get("description"):
-                        content.append(label(option["description"], "muted"))
-                def typed(field, options=choices):
-                    if field.get_text().strip():
-                        for option in options:
-                            option.set_active(False)
-                if not q.get("multiSelect", False):
-                    entry.connect("changed", typed)
-                entries[q["id"]] = (entry, choices)
-                content.append(entry)
-                if first_input is None:
-                    first_input = choices[0] if choices else entry
-            validation = label("", "muted")
-            content.append(validation)
+            questions = params.get("questions", [])
+            read, first_input, _ = question_fields(content, questions)
             def question_answer():
-                answers = {}
-                for key, (entry, choices) in entries.items():
-                    values = [choice.get_label() for choice in choices if choice.get_active()]
-                    if entry.get_text().strip():
-                        values.append(entry.get_text().strip())
-                    if not values:
-                        validation.set_text(tr('Answer each question before sending.'))
-                        return None
-                    answers[key] = {"answers": values}
-                return {"answers": answers}
+                answers = read()
+                return None if answers is None else {
+                    "answers": {q["id"]: {"answers": values} for q, values in zip(questions, answers)}}
             approve = question_answer
             decline = {"answers": {}}
         elif method == "mcpServer/elicitation/request":
@@ -2159,6 +2188,64 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.update_attention(force=True)
         self.update_buttons()
         if method == "item/tool/requestUserInput" and first_input:
+            first_input.grab_focus()
+
+    def ask_async(self, identifier, questions):
+        """Codex's request_user_input_async: the model asked without waiting.
+
+        The answer goes back as the user's next message, into the running turn
+        or as a new one. The question stays open when the turn that asked ends,
+        until the user answers or closes it."""
+        key = "async:" + identifier
+        if key in self.question_windows:
+            return
+        dialog = Panel(self, tr('Your input'))
+        dialog.lasting = True
+        content = box(spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(content, "set_margin_" + side)(20)
+        dialog.set_content(content)
+        # Codex tells the model that its first option is preselected.
+        read, first_input, problem = question_fields(content, [
+            {"question": q["title"], "options": [{"label": option} for option in q["options"]]}
+            for q in questions], preselect=True)
+        def close():
+            if self.question_windows.get(key) is not dialog:
+                return
+            self.question_windows.pop(key)
+            dialog.destroy()
+            self.update_attention(force=True)
+            if not self.question_windows:
+                self.status.set_text(tr('Working…') if self.busy else tr('Ready'))
+            self.update_buttons()
+            self.drain_queue()
+        def reply(*_):
+            answers = read()
+            if answers is None:
+                return
+            text = async_answer(questions, [", ".join(values) for values in answers])
+            accepted = self.can_answer() and (
+                self.steer(text, publish=self.turn_publish) if self.busy else self.submit(text))
+            if accepted:
+                close()
+            else:
+                problem.set_text(tr('The answer could not be sent now. Try again in a moment.'))
+        buttons = box(False, 8)
+        cancel = Gtk.Button(label=tr('Cancel'))
+        cancel.connect("clicked", lambda *_: close())
+        buttons.append(cancel)
+        send = Gtk.Button(label=tr('Reply'))
+        send.add_css_class("suggested-action")
+        send.connect("clicked", reply)
+        buttons.append(send)
+        content.append(buttons)
+        dialog.on_close = close
+        self.question_windows[key] = dialog
+        dialog.present()
+        self.status.set_text(tr('Waiting for your reply'))
+        self.update_attention(force=True)
+        self.update_buttons()
+        if first_input:
             first_input.grab_focus()
 
     def launch_external(self, prompt):
@@ -2314,9 +2401,12 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.update_attention(force=True)
 
     def clear_questions(self):
-        for panel in list(self.question_windows.values()):
-            panel.destroy()
-        self.question_windows.clear()
+        """Close the requests of the turn that ended. A question the agent asked
+        without waiting stays until the user answers or closes it."""
+        for key, panel in list(self.question_windows.items()):
+            if not getattr(panel, "lasting", False):
+                panel.destroy()
+                del self.question_windows[key]
         self.update_attention(force=True)
 
     def can_switch_conversation(self):

@@ -171,6 +171,9 @@ Otherwise, Escape or a click outside hides the panel. Hiding an active task does
 The default prompt asks Codex and Claude to use native structured questions,
 with clickable options and free text; Claude also supports multiple selections.
 Codex's question tool is enabled in normal execution for plugin threads.
+Newer Codex models such as GPT-6.3-Astra can ask without stopping their work;
+those questions open in the same form, with the first option selected, and
+stay open after the agent stops until you answer or close them.
 In the native conversation, explicit choice questions with numbered, bulleted
 or A)/B) alternatives become clickable after the message finishes streaming.
 The latest agent message can be answered once this way: the question and full

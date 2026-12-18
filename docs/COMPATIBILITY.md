@@ -100,6 +100,20 @@ accounts have not been exercised in this environment.
 
 ## Follow-up support
 
+Codex models whose catalog lists `request_user_input_async`, such as
+GPT-6.3-Astra, can ask the user without waiting for the answer. Codex reports
+such a question as an `agentMessage` item that carries `questions` (a `title`
+and optional string `options`) next to its plain `text`, and expects the answer
+as the user's next message. Earlier panels showed only that text. The panel now
+opens these questions in the same form as `request_user_input`, with the first
+option selected because the tool tells the model it is preselected. The reply
+uses Codex's plain answer format, each question quoted and followed by its
+answer. It steers the running turn, or starts a new turn when the asking turn
+has ended. The form outlives the turn that asked, and the queue waits for it.
+Protocol shapes were read from the Codex source on 2026-12-18. The graphical
+smoke test covers the form, a turn that ends before the answer, steering,
+closing without an answer and repeated items. No live model call was made.
+
 On Omarchy 4.6.1-1 with Codex CLI 0.177.1, the shared model cache sometimes
 lacked the configured GPT-6.3-Astra model. Both `codex debug models` and
 the app server's `model/list` returned seven effort levels, including

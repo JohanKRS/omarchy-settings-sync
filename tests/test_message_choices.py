@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugin'))
-from message_choices import choice_groups
+from message_choices import async_answer, async_questions, choice_groups
 from message_markup import parse_markdown
 
 
@@ -47,6 +47,39 @@ class ConversationChoiceTests(unittest.TestCase):
         group, = groups('Which option?\n\n- [Blue](https://example.com) &amp; <b>green</b>\n- `$(touch /tmp/no)`')
         self.assertEqual(group.choices[0].text, 'Blue & green')
         self.assertEqual(group.choices[1].text, '$(touch /tmp/no)')
+
+
+class AsyncQuestionTests(unittest.TestCase):
+    """Codex's request_user_input_async arrives as an agent message item."""
+    item = {'type': 'agentMessage', 'id': 'call-1', 'delivery': 'async',
+            'text': 'Qual tema você quer usar?\n- Escuro\n- Claro',
+            'questions': [{'title': 'Qual tema você quer usar?', 'options': ['Escuro', 'Claro']},
+                          {'title': 'Algo mais?', 'options': None}]}
+
+    def test_questions_options_and_free_text_questions(self):
+        self.assertEqual(async_questions(self.item), [
+            {'title': 'Qual tema você quer usar?', 'options': ['Escuro', 'Claro']},
+            {'title': 'Algo mais?', 'options': []}])
+
+    def test_ordinary_or_malformed_messages_have_no_questions(self):
+        for item in ({'type': 'agentMessage', 'text': 'Pronto.'},
+                     {'questions': None}, {'questions': 'Qual?'}, {'questions': [{'title': ''}]},
+                     {'questions': [{'title': 'Qual?', 'options': 'Escuro'}]}, {'questions': ['Qual?']}, None):
+            with self.subTest(item=item):
+                self.assertEqual(async_questions(item), [])
+
+    def test_options_are_bounded_and_blank_ones_dropped(self):
+        question, = async_questions({'questions': [{'title': 'Qual?', 'options': [
+            ' A ', '', 7, 'x' * 513, *[str(i) for i in range(40)]]}]})
+        self.assertEqual(question['options'][0], 'A')
+        # The first 32 are read, and the blank, the number and the long one are dropped.
+        self.assertEqual(len(question['options']), 29)
+
+    def test_answer_quotes_each_question_like_codex(self):
+        questions = async_questions(self.item) + [{'title': 'Duas\nlinhas\n\nfim', 'options': []}]
+        self.assertEqual(async_answer(questions, ['Claro', 'Não', 'Ok']),
+                         '> Qual tema você quer usar?\n\nClaro\n\n> Algo mais?\n\nNão\n\n'
+                         '> Duas\n> linhas\n>\n> fim\n\nOk')
 
 
 if __name__ == '__main__':

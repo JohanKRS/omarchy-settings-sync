@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Questions from GPT-6.3-Astra open as choices again.** Newer Codex models
+  ask through a question tool that does not wait for the answer, and the panel
+  showed those questions only as text in the conversation. They now open in
+  the same **Your input** form, with the first option selected and a field for
+  your own answer. The answer joins the running task, or starts the next
+  message once the task has ended. The form stays open after the agent stops,
+  and queued messages wait until you answer or close it.
+
 ## 0.2.11 — 2026-12-13
 
 - **A system file edited while the password prompt waits is left alone.**
