@@ -2,6 +2,11 @@
 
 ## 0.2.12 — 2026-12-18
 
+- **Programs can be removed from the repository.** Rows in the Programs
+  list now have the same arrow as other customizations. It opens what turning
+  the program off does on this machine (keep it installed or uninstalled, or
+  return to how it was before) and **Remove from repository**, which waits
+  for Apply like any other removal.
 - **Questions from GPT-6.3-Astra open as choices again.** Newer Codex models
   ask through a question tool that does not wait for the answer, and the panel
   showed those questions only as text in the conversation. They now open in
