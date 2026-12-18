@@ -29,6 +29,13 @@ OFF_CHOICES = (("default", "Return to the Omarchy default"), ("keep", "Keep it a
                ("previous", "Restore the earlier backup"))
 HERE = {"default": "Here it returns to the Omarchy default.", "keep": "Here it stays as it is.",
         "previous": "Here it returns to the earlier backup."}
+# A program has no backup: turning it off installs or uninstalls the package again.
+PROGRAM_OFF_LABELS = {"install": {"keep": "Keep it installed", "previous": "Return to how it was before"},
+                      "remove": {"keep": "Keep it uninstalled", "previous": "Return to how it was before"}}
+PROGRAM_HERE = {"install": {"default": "Here it is uninstalled, unless Omarchy includes it.",
+                            "keep": "Here it stays installed.", "previous": "Here it goes back to how it was before."},
+                "remove": {"default": "Here it is installed again.", "keep": "Here it stays uninstalled.",
+                           "previous": "Here it goes back to how it was before."}}
 GROUP_LABELS = {"desktop": "Desktop", "apps": "Apps", "system": "System", "programs": "Programs"}
 AREA_LABELS = {"hyprland": "Hyprland", "firefox": "Firefox", "shell": "Shell", "voxtype": "Voxtype", "mime": "MIME",
                "gtk": "GTK", "nautilus": "Nautilus", "steam": "Steam", "whatsapp": "WhatsApp", "papers": "Papers",
@@ -764,17 +771,28 @@ class FeaturesPage(Gtk.Box):
         return frame
 
     def program_row(self, feature):
-        """A program is one switch: install or remove it on this machine, nothing else."""
+        """A program is one switch to install or remove it here; its details hold the off choice and removal."""
         label = self.snapshot.labels.get(feature.id, "off")
-        frame = Gtk.Box(spacing=10)
+        open_ = feature.id in self.expanded
+        removing = self.removing(feature)
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         frame.add_css_class("feature-row")
         frame.add_css_class("program-row")
+        if open_:
+            frame.add_css_class("expanded")
+        if removing:
+            frame.add_css_class("removing")
         if label == "unavailable":
             frame.add_css_class("unavailable")
+        head = Gtk.Box(spacing=10)
+        chevron = Gtk.Image.new_from_icon_name("pan-down-symbolic" if open_ else "pan-end-symbolic")
+        chevron.add_css_class("feature-chevron")
+        chevron.set_valign(Gtk.Align.CENTER)
+        head.append(chevron)
         image = Gtk.Image.new_from_icon_name(icon_name(feature.icon, "package-x-generic-symbolic") or "package-x-generic-symbolic")
         image.set_pixel_size(20)
         image.add_css_class("program-icon")
-        frame.append(image)
+        head.append(image)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
         title = Gtk.Label(label=feature.title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
         title.add_css_class("feature-title")
@@ -789,16 +807,24 @@ class FeaturesPage(Gtk.Box):
         subtitle.add_css_class("feature-subtitle")
         subtitle.add_css_class("program-" + feature.program)
         texts.append(subtitle)
-        frame.append(texts)
-        frame.append(self.status_widget(self.shown_status(feature, label)))
+        head.append(texts)
+        head.append(self.status_widget(self.shown_status(feature, label)))
         switch = Gtk.Switch(valign=Gtk.Align.CENTER, active=self.effective(feature) == "on")
-        switch.set_sensitive(label != "unavailable" and not self.window.busy)
-        if label != "unavailable":
+        usable = label != "unavailable" and not removing
+        switch.set_sensitive(usable and not self.window.busy)
+        if usable:
             self.controls.append(switch)
         self.targets[(feature.id, "switch")] = switch
         switch.update_property([Gtk.AccessibleProperty.LABEL], [f"{action} {feature.title}"])
         switch.connect("notify::active", lambda widget, _: self.toggled(feature, widget.get_active()))
-        frame.append(switch)
+        head.append(switch)
+        frame.append(head)
+        for widget in (chevron, image, texts):
+            click = Gtk.GestureClick()
+            click.connect("released", lambda *_: self.toggle_details(feature))
+            widget.add_controller(click)
+        if open_:
+            frame.append(self.details(feature))
         return frame
 
     def release_details(self, feature, impact):
@@ -898,13 +924,15 @@ class FeaturesPage(Gtk.Box):
         impact = snapshot.impact(feature.id)
         if impact:
             content.append(self.release_details(feature, impact))
-        parts = Gtk.Label(label=tr('Parts').upper(), xalign=0)
-        parts.add_css_class("feature-section")
-        content.append(parts)
+        removing = self.removing(feature)
+        # A program's only part is its package, which the row already names.
+        if not feature.program:
+            parts = Gtk.Label(label=tr('Parts').upper(), xalign=0)
+            parts.add_css_class("feature-section")
+            content.append(parts)
         states = snapshot.states.get(feature.id, {})
         staged_parts = self.staged.get(feature.id, {}).get("parts", {})
-        removing = self.removing(feature)
-        for part in feature.parts:
+        for part in [] if feature.program else feature.parts:
             line = Gtk.Box(spacing=8)
             name = Gtk.Label(label=part.title, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.MIDDLE)
             name.set_tooltip_text(part.data.get("dest") or part.title)
@@ -935,7 +963,8 @@ class FeaturesPage(Gtk.Box):
         caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         caption.add_css_class("feature-subtitle")
         off.append(caption)
-        choice = Gtk.DropDown.new_from_strings([tr(text) for _, text in OFF_CHOICES])
+        wording = PROGRAM_OFF_LABELS.get(feature.program, {})
+        choice = Gtk.DropDown.new_from_strings([tr(wording.get(mode, text)) for mode, text in OFF_CHOICES])
         choice.set_selected(modes.index(current) if current in modes else 0)
         choice.set_valign(Gtk.Align.CENTER)
         choice.update_property([Gtk.AccessibleProperty.LABEL], [tr('When turned off here')])
@@ -946,8 +975,12 @@ class FeaturesPage(Gtk.Box):
         off.append(choice)
         content.append(off)
         if removing:
-            text = tr('Apply removes this customization from the repository.')
-            text += " " + tr(HERE[current])
+            if feature.program:
+                text = tr('Apply removes this program from the repository.')
+                text += " " + tr(PROGRAM_HERE[feature.program][current])
+            else:
+                text = tr('Apply removes this customization from the repository.')
+                text += " " + tr(HERE[current])
             others = [f.title for f in dependents(snapshot.features, feature.id)]
             if others:
                 text += " " + tr('Also used by: {names}.', names=", ".join(others))
@@ -960,7 +993,7 @@ class FeaturesPage(Gtk.Box):
         talk = Gtk.Button(label=tr('Ask the agent'))
         talk.add_css_class("flat")
         talk.add_css_class("link-action")
-        talk.set_tooltip_text(tr('Talk about this customization'))
+        talk.set_tooltip_text(tr('Talk about this program') if feature.program else tr('Talk about this customization'))
         talk.connect("clicked", lambda *_: self.window.discuss_feature(feature))
         self.targets[(feature.id, "agent")] = talk
         actions.append(talk)

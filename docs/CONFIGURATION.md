@@ -76,7 +76,9 @@ values = { "idle.screensaver" = 300, "idle.lock" = 600 }
 ```
 
 Programs that are only installed or removed do not need a feature. List them
-under `[[program]]`; each one gets a simple switch in the **Programs** group:
+under `[[program]]`; each one gets a simple switch in the **Programs** group.
+Its arrow opens what turning it off does on this machine, and **Remove from
+repository**:
 
 ```toml
 [[program]]
