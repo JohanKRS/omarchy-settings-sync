@@ -43,6 +43,7 @@ and 3.14; graphical and shell integration checks require an Omarchy session.
 - `plugin/claude_client.py` adapts Claude's bidirectional stream protocol.
 - `plugin/catalog.py` queries model metadata without starting a conversation.
 - `plugin/context.py` tracks local sync activity and repository identity.
+- `plugin/usage.py` adds up the tokens Codex and Claude report for each turn.
 - `plugin/features.py` reads and validates the customizations catalog and
   machine choices; `plugin/applier.py` applies and reverts catalog parts with a
   per-machine ledger; `plugin/checkout.py` manages the plugin's working copy;

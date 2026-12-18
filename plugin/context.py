@@ -44,7 +44,8 @@ def snapshot(locations, repository, branch="", *, thread_id=None, operation="cha
         record = {}
     activities = load(directory / "activity.json", [])
     activities = [a for a in activities if isinstance(a, dict) and (not branch or a.get("branch") == branch)] if isinstance(activities, list) else []
-    last = activities[-1] if activities else None
+    # Token counts are for the person reading the record, not for the agent.
+    last = {k: v for k, v in activities[-1].items() if k != "usage"} if activities else None
     sha = record.get("sha", record.get("commit", record.get("commit_sha", "")))
     complete = (record.get("status") == "complete" and isinstance(sha, str)
                 and re.fullmatch(r"[a-fA-F0-9]{40}", sha) and not record.get("pending"))
@@ -81,7 +82,7 @@ def begin_task(locations, repository, branch, operation, agent, write):
     return location, identifier
 
 
-def finish_task(task, status, write):
+def finish_task(task, status, write, usage=None):
     if not task:
         return
     location, identifier = task
@@ -89,4 +90,6 @@ def finish_task(task, status, write):
     for record in records:
         if record.get("id") == identifier:
             record.update(status=status, ended_at=datetime.now(timezone.utc).isoformat())
+            if usage:
+                record["usage"] = usage
     write(location, records)

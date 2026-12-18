@@ -10,7 +10,9 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
 from app import Application, SettingsWindow, Gtk, Gdk, GLib, LayerShell
-from core import AGENTS, RpcError, private_write, publication_note, workflow_text
+from core import AGENTS, ROOT, RpcError, private_write, publication_note, read_json, workflow_digest, workflow_text
+from context import repository_state
+import usage
 from claude_client import ClaudeClient
 from conversation_history import SWITCH_ROLE
 
@@ -822,9 +824,22 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         wait(lambda: not window.delivery_pending)
         assert window.busy and 'Ajustar áudio' in backend.turn.call_args.args[1]
         assert workflow_text() in backend.turn.call_args.args[1], 'A new session receives the whole procedure'
+        assert 'Contexto local observado' in backend.turn.call_args.args[1], 'and the local context'
         assert any(m['text'] == tr('Could not set the conversation name in the agent history. Your request will continue.')
                    for m in window.messages)
+        # Codex reports running totals; the status line shows the turn's share read from the cache.
+        window.event({'method': 'thread/tokenUsage/updated', 'params': {'tokenUsage': {
+            'total': {'inputTokens': 40000, 'cachedInputTokens': 30000, 'outputTokens': 900},
+            'last': {'inputTokens': 20000, 'cachedInputTokens': 15000, 'outputTokens': 500}}}})
+        window.event({'method': 'item/autoApprovalReview/started', 'params': {}})
+        window.event({'method': 'thread/tokenUsage/updated', 'params': {'tokenUsage': {
+            'total': {'inputTokens': 62000, 'cachedInputTokens': 51000, 'outputTokens': 1300},
+            'last': {'inputTokens': 22000, 'cachedInputTokens': 21000, 'outputTokens': 400}}}})
         window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        share, detail = usage.summary({'input': 42000, 'cached': 36000, 'output': 900, 'reviews': 1})
+        assert window.status.get_text() == tr('Done') + ' · ' + share and window.status.get_tooltip_text() == detail
+        activity = read_json(repository_state(window.locations, window.settings['repository']) / 'activity.json', [])
+        assert activity[-1]['usage'] == {'input': 42000, 'cached': 36000, 'output': 900, 'reviews': 1}
         names_before = backend.set_thread_name.call_count
         window.thread_loaded = False
         assert window.submit('Continue the same conversation')
@@ -834,6 +849,26 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         resumed_prompt = backend.turn.call_args.args[1]
         assert workflow_text() not in resumed_prompt and 'plugin/WORKFLOW.md' in resumed_prompt
         assert 'Continue the same conversation' in resumed_prompt
+        assert window.status.get_tooltip_text() is None, 'A new turn clears the previous counts'
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        assert window.status.get_text() == tr('Done'), 'A turn without reports shows no share'
+        # The earlier failure changed the scenario once; now the session is up to date.
+        window.thread_loaded = False
+        assert window.submit('And one more change')
+        wait(lambda: not window.delivery_pending)
+        steady = backend.turn.call_args.args[1]
+        assert 'Contexto local observado' not in steady and 'o mesmo informado antes' in steady
+        assert 'And one more change' in steady and window.settings['repository'] in steady
+        assert 'request_user_input (Codex)' in steady, 'The question tool reminder goes with every request'
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        # A summarized conversation may have lost both, so the next request carries them again.
+        window.event({'method': 'item/completed', 'params': {'item': {'type': 'contextCompaction', 'id': 'compact'}}})
+        assert window.thread_id not in window.prompt_sessions and window.thread_id not in window.workflow_sessions
+        window.thread_loaded = False
+        assert window.submit('After the summary')
+        wait(lambda: not window.delivery_pending)
+        assert workflow_text() in backend.turn.call_args.args[1]
+        assert 'Contexto local observado' in backend.turn.call_args.args[1]
         window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
         backend.set_thread_name.side_effect = None
         # History switches local drafts, queues, repository and native session
@@ -919,9 +954,10 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         # Claude joins with the transcript so far, in a new session named after the conversation.
         window.agent_select.set_selected(window.agent_ids.index('claude'))
         title = window.conversation_title()
-        sent = []
+        sent, commands = [], []
         def recording_claude(event, **kwargs):
             client = fake_claude(event, **kwargs)
+            commands.append(kwargs)
             deliver = client.send
             client.send = lambda payload: (sent.append(payload), deliver(payload))[1]
             return client
@@ -931,7 +967,9 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         prompt = next(p for p in sent if p.get('type') == 'user')['message']['content']
         assert 'Blue is configured.' in prompt and 'The font is now bigger.' in prompt
         assert 'since your last turn' not in prompt and prompt.index('The font is now bigger.') < prompt.index('CONTINUE-IN-CLAUDE')
-        assert workflow_text() in prompt, "Claude's new session receives the procedure"
+        assert workflow_text() not in prompt and 'plugin/WORKFLOW.md' in prompt, "Claude's new session reads it in its system prompt"
+        assert commands[-1]['system_prompt_file'] == ROOT / 'plugin/WORKFLOW.md'
+        assert window.workflow_sessions[window.thread_id] == workflow_digest(workflow_text())
         assert any(p.get('request', {}).get('subtype') == 'rename_session' and p['request']['title'] == title for p in sent)
         claude_session = window.thread_id
         assert claude_session and window.sessions == {'codex': codex_thread, 'claude': claude_session}

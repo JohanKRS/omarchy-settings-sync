@@ -92,6 +92,22 @@ class ClaudeTest(unittest.TestCase):
         self.assertNotIn("--dangerously-skip-permissions", client.command)
         self.assertNotIn("--strict-mcp-config", client.command)
 
+    def test_procedure_joins_the_system_prompt_of_new_and_resumed_sessions(self):
+        for session_id in (None, 'existing-session'):
+            with self.subTest(session_id=session_id):
+                client = ClaudeClient(lambda _: None, session_id=session_id, system_prompt_file=Path('/plugin/WORKFLOW.md'))
+                self.assertIn('--append-system-prompt-file=/plugin/WORKFLOW.md', client.command)
+        self.assertFalse(any(a.startswith('--append-system-prompt') for a in ClaudeClient(lambda _: None).command))
+
+    def test_turn_reports_its_tokens_and_a_summary_of_the_conversation(self):
+        session = self.client.start_thread()["thread"]["id"]
+        self.client.turn(session, "REPORT-USAGE")
+        compacted = self.until("thread/compacted")
+        self.assertEqual(compacted["params"]["threadId"], session)
+        turn = self.until("turn/completed")["params"]["turn"]
+        self.assertEqual(turn["status"], "completed")
+        self.assertEqual(turn["usage"], {"input": 10000, "cached": 9000, "written": 880, "output": 345})
+
     def test_permission_modes_reach_new_and_resumed_sessions(self):
         for mode in ('auto', 'default', 'acceptEdits', 'plan'):
             for session_id in (None, 'existing-session'):
