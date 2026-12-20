@@ -943,7 +943,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.clear_transcript()
         for message in read_json(self.session_file, [])[-100:]:
             self.add_message(message["role"], message["text"], save=False, agent=message.get('agent') or agent,
-                             choices_answered=message.get('choices_answered', False), images=message.get('images', []))
+                             choices_answered=message.get('choices_answered', False), images=message.get('images', []),
+                             publish=message.get('publish', False))
 
     def continue_with(self, previous, agent):
         """Hand the conversation to another agent, with its draft and queued messages.
@@ -1245,7 +1246,10 @@ class SettingsWindow(Gtk.ApplicationWindow):
         entry['choices_answered'] = True
         body.set_choices_enabled(False)
         text = question + '\n' + choice
-        accepted = self.steer(text, publish=self.turn_publish) if self.busy else self.submit(text)
+        # The answer keeps the publication choice of the turn that asked, even
+        # when it opens a new turn after the Push changes switch has changed.
+        publish = bool(entry.get('publish'))
+        accepted = self.steer(text, publish=publish) if self.busy else self.submit(text, publish=publish)
         if not accepted:
             body.choices_answered = False
             entry.pop('choices_answered', None)
@@ -1500,7 +1504,7 @@ class SettingsWindow(Gtk.ApplicationWindow):
         return False
 
     def add_message(self, role, text, identifier=None, save=True, *, complete=True, choices_answered=False, images=(),
-                    agent=None):
+                    agent=None, publish=None):
         if self.reply_body:
             self.reply_body.set_choices_enabled(False)
         self.reply_body = None
@@ -1529,6 +1533,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
         body = MessageBody(message_text(text, images), complete=complete, choices_answered=choices_answered,
                            on_choice=(lambda q, a: self.reply_to_choice(body, entry, q, a)) if is_agent else None)
         if is_agent:
+            # A choice answered later keeps the publication choice of this turn.
+            entry['publish'] = bool(self.turn_publish if publish is None else publish)
             self.reply_body = body
             self.update_choices()
         card.append(body)
@@ -2199,6 +2205,9 @@ class SettingsWindow(Gtk.ApplicationWindow):
         key = "async:" + identifier
         if key in self.question_windows:
             return
+        # The answer may arrive after this turn ends and the Push changes
+        # switch has changed for queued messages: keep the asking turn's choice.
+        publish = bool(self.turn_publish)
         dialog = Panel(self, tr('Your input'))
         dialog.lasting = True
         content = box(spacing=12)
@@ -2225,7 +2234,7 @@ class SettingsWindow(Gtk.ApplicationWindow):
                 return
             text = async_answer(questions, [", ".join(values) for values in answers])
             accepted = self.can_answer() and (
-                self.steer(text, publish=self.turn_publish) if self.busy else self.submit(text))
+                self.steer(text, publish=publish) if self.busy else self.submit(text, publish=publish))
             if accepted:
                 close()
             else:
@@ -2547,7 +2556,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.clear_transcript()
         for message in messages:
             self.add_message(message['role'], message['text'], save=False, agent=message['agent'],
-                             choices_answered=message.get('choices_answered', False), images=message.get('images', []))
+                             choices_answered=message.get('choices_answered', False), images=message.get('images', []),
+                             publish=message.get('publish', False))
         self.restore_draft(record.get('draft', {}))
         self.queue_paused = bool(self.current_queue())
         self.save_conversation()

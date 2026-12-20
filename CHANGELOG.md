@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.13 — 2026-12-20
+
+- **An answer to the agent's question keeps the Push changes choice of the
+  task that asked.** This applies to questions in the Your input form, which
+  can be answered after the task ends, and to the option buttons in a reply.
+  Before, an answer sent after the task ended used the switch as it was then,
+  which may have been turned on for queued messages, so answering a local-only
+  task could allow publishing. Replies restored from an older conversation
+  without that choice are treated as local-only.
+
 ## 0.2.12 — 2026-12-18
 
 - **Programs can be removed from the repository.** Rows in the Programs

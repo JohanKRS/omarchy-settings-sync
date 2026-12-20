@@ -522,6 +522,7 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         assert window.input.get_buffer().get_text(*window.input.get_buffer().get_bounds(), False) == 'Preserve this draft'
         assert not any(b.get_sensitive() for b in body.choice_buttons)
         assert window.message_entries['inline']['choices_answered']
+        assert window.message_entries['inline']['publish'] is bool(window.turn_publish)
         assert any(m.get('choices_answered') for m in json.loads(window.session_file.read_text()))
         window.remove_queued(queued)
         window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
@@ -538,9 +539,15 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
                                    'params': {'command': 'test', 'availableDecisions': ['decline']}})
         assert not idle.choice_buttons[0].get_sensitive()
         window.panels[-1].on_close()
+        # The answer opens a new turn with the asking turn's Push changes
+        # choice, not with what the switch now says for queued messages.
+        asked_publish = window.message_entries['idle-choice']['publish']
+        window.publish.set_active(not asked_publish)
         idle.choice_buttons[1].emit('clicked')
         wait(lambda: not window.delivery_pending)
         assert backend.turn.call_count == before + 1 and 'Which color?\nGreen' in backend.turn.call_args.args[1]
+        assert window.turn_publish is asked_publish
+        window.publish.set_active(asked_publish)
         assert not window.outbox.for_agent('codex')
         window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
         assert not window.add_message(tr('You'), choice_text).choice_buttons
@@ -609,11 +616,17 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         assert not window.busy and window.question_windows['async:ask-1'] is panel
         assert window.attention_waiting and window.status.get_text() == tr('Waiting for your reply')
         assert backend.turn.call_count == turns and window.outbox.for_agent('codex') == [queued]
+        # Turning Push changes on for queued messages must not let the answer
+        # publish: it keeps the choice of the turn that asked.
+        asked_publish = bool(window.turn_publish)
+        window.publish.set_active(not asked_publish)
         options[1].set_active(True)
         [w for w in widgets(panel) if isinstance(w, Gtk.Entry)][1].set_text('Só isso')
         reply.emit('clicked')
         wait(lambda: not window.delivery_pending)
         assert not window.question_windows and not window.attention_waiting and window.busy
+        assert window.turn_publish is asked_publish
+        window.publish.set_active(asked_publish)
         assert backend.turn.call_count == turns + 1 and backend.respond.call_count == answers
         assert ('> Qual tema você quer usar?\n\nClaro\n\n> Algo mais?\n\nSó isso'
                 in backend.turn.call_args.args[1])
