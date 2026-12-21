@@ -648,6 +648,30 @@ with tempfile.TemporaryDirectory(prefix="agent-settings-ui-") as temp:
         window.question_windows['async:ask-3'].on_close()
         assert not window.question_windows and not window.attention_waiting
         assert backend.turn.call_count == turns and window.messages[-1]['text'].startswith('Qual pasta?')
+        # A local-only message steered into a task that may push withdraws that
+        # consent: a later question may be about it, so its answer stays local
+        # even when the switch is on.
+        switch_before = window.publish.get_active()
+        window.publish.set_active(True)
+        assert window.submit('Push this task')
+        wait(lambda: not window.delivery_pending)
+        assert window.turn_publish is True and window.turn_consent is True
+        assert window.steer('Keep this part local', publish=False)
+        wait(lambda: not window.delivery_pending)
+        assert window.turn_publish is True and window.turn_consent is False
+        window.event(async_item('ask-4', [{'title': 'Aplicar aqui?', 'options': ['Sim', 'Não']}]))
+        window.add_message(tr('Agent'), 'Which file?\n\n- One\n- Two', 'mixed-choice')
+        assert window.message_entries['mixed-choice']['publish'] is False
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        assert not window.busy and window.publish.get_active()
+        turns = backend.turn.call_count
+        panel = window.question_windows['async:ask-4']
+        next(w for w in widgets(panel) if isinstance(w, Gtk.Button) and w.get_label() == tr('Reply')).emit('clicked')
+        wait(lambda: not window.delivery_pending)
+        assert backend.turn.call_count == turns + 1 and '> Aplicar aqui?\n\nSim' in backend.turn.call_args.args[1]
+        assert window.turn_publish is False and window.turn_consent is False
+        window.event({'method': 'turn/completed', 'params': {'turn': {'status': 'completed'}}})
+        window.publish.set_active(switch_before)
         # A rejected/unknown steering delivery must not mark the active turn idle.
         assert window.submit('Keep working after a failed steer')
         wait(lambda: not window.delivery_pending)
