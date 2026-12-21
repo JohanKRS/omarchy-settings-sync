@@ -76,11 +76,12 @@ through the desktop's normal handlers. Other URI schemes are not activated.
 The **Sync** button authorizes applying compatible configuration from the chosen
 repository on the current installation. **Push changes** authorizes the
 agent to publish reusable changes after validation. Each message carries its
-own choice: a queued message keeps the one set when it was queued, and an
-answer to the agent's question keeps the choice of the task that asked, even
-when the answer starts a new turn after the switch changed. These choices are
-expressed in the agent prompt; they do not replace provider permissions or
-enforce a Git policy independently.
+own choice: a queued message keeps the one set when it was queued. An answer
+to the agent's question may push only if every message in the task that asked
+allowed it, even when the answer starts a new turn after the switch changed; a
+local-only message sent into a running task makes later answers in it
+local-only. These choices are expressed in the agent prompt; they do not
+replace provider permissions or enforce a Git policy independently.
 
 The workflow asks the agent to preserve local edits, back up affected files,
 review conflicts and avoid copying secrets or hardware-specific state. Treat

@@ -303,6 +303,10 @@ class SettingsWindow(Gtk.ApplicationWindow):
         # What the running task was told about pushing. Messages sent into it
         # carry their own choice only when it differs (see steer).
         self.turn_publish = None
+        # Whether every message in the running task allowed pushing. A question
+        # the agent asks may be about any of them, so its answer may push only
+        # when none of them was local-only.
+        self.turn_consent = None
         self.outbox = Outbox(self.locations["state"] / "outbox.json")
         self.queue_paused = bool(self.outbox.entries)
         self.draft_images = []
@@ -1533,8 +1537,9 @@ class SettingsWindow(Gtk.ApplicationWindow):
         body = MessageBody(message_text(text, images), complete=complete, choices_answered=choices_answered,
                            on_choice=(lambda q, a: self.reply_to_choice(body, entry, q, a)) if is_agent else None)
         if is_agent:
-            # A choice answered later keeps the publication choice of this turn.
-            entry['publish'] = bool(self.turn_publish if publish is None else publish)
+            # A choice answered later may push only if every message in this
+            # turn so far allowed it.
+            entry['publish'] = bool(self.turn_consent if publish is None else publish)
             self.reply_body = body
             self.update_choices()
         card.append(body)
@@ -1693,7 +1698,10 @@ class SettingsWindow(Gtk.ApplicationWindow):
             self.update_buttons()
             self.quit_if_idle()
         # Claude starts a new turn with the message's own choice. Codex adds the
-        # message to the running turn, so say when its choice differs.
+        # message to the running turn, so say when its choice differs. Either
+        # way, a local-only message withdraws the turn's consent for answers.
+        if not entry['publish']:
+            self.turn_consent = False
         steered = text
         if not is_claude and self.turn_publish is not None and entry['publish'] != self.turn_publish:
             steered = (text + '\n\n' if text else '') + publication_note(entry['publish'])
@@ -1860,6 +1868,7 @@ class SettingsWindow(Gtk.ApplicationWindow):
         self.add_message(tr('You'), text, images=images)
         self.busy = True
         self.turn_publish = publish
+        self.turn_consent = bool(publish)
         self.delivery_pending = True
         if queued_entry:
             self.outbox.mark(queued_entry, 'sending')
@@ -2206,8 +2215,9 @@ class SettingsWindow(Gtk.ApplicationWindow):
         if key in self.question_windows:
             return
         # The answer may arrive after this turn ends and the Push changes
-        # switch has changed for queued messages: keep the asking turn's choice.
-        publish = bool(self.turn_publish)
+        # switch has changed for queued messages. It may push only if every
+        # message in the asking turn allowed it: the question may be about any.
+        publish = bool(self.turn_consent)
         dialog = Panel(self, tr('Your input'))
         dialog.lasting = True
         content = box(spacing=12)

@@ -1,14 +1,17 @@
 # Changelog
 
-## 0.2.13 — 2026-12-20
+## 0.2.13 — 2026-12-21
 
-- **An answer to the agent's question keeps the Push changes choice of the
-  task that asked.** This applies to questions in the Your input form, which
-  can be answered after the task ends, and to the option buttons in a reply.
-  Before, an answer sent after the task ended used the switch as it was then,
-  which may have been turned on for queued messages, so answering a local-only
-  task could allow publishing. Replies restored from an older conversation
-  without that choice are treated as local-only.
+- **An answer to the agent's question can push only if the task that asked
+  allowed it for every message.** This applies to questions in the Your input
+  form, which can be answered after the task ends, and to the option buttons
+  in a reply. Before, an answer sent after the task ended used the switch as
+  it was then, which may have been turned on for queued messages. Now the
+  answer follows the task that asked. If a local-only message was sent into
+  that task while it ran, the question may be about that message, so the
+  answer stays local-only. Replies restored from an older conversation without
+  that choice are treated as local-only. To publish after all, send a new
+  message with Push changes on.
 
 ## 0.2.12 — 2026-12-18
 
